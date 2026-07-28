@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: h2oh-booking-platform
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: h2oh-booking-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        value: mack@h2ohcruises.com
+      - key: ADMIN_PASSWORD
+        sync: false
+
+databases:
+  - name: h2oh-booking-db
+    plan: basic-256mb
+    databaseName: h2oh_booking
+    user: h2oh_booking
