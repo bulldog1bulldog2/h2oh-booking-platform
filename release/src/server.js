@@ -67,7 +67,7 @@ app.post('/api/yachts', auth, async (req, res, next) => {
   try {
     const y = req.body;
     if (!text(y.name) || !positiveInt(y.capacity)) return res.status(400).json({ error: 'Name and valid capacity are required.' });
-    const result = await pool.query(`INSERT INTO yachts(name,description,capacity,home_marina,rezdy_product_id,rezdy_booking_url,amenities,active) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active)]);
+    const result = await pool.query(`INSERT INTO yachts(name,description,capacity,home_marina,rezdy_product_id,rezdy_booking_url,amenities,active,operational_status) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active), text(y.operational_status) || 'available']);
     res.status(201).json(result.rows[0]);
   } catch (error) { next(error); }
 });
@@ -75,7 +75,7 @@ app.put('/api/yachts/:id', auth, async (req, res, next) => {
   try {
     const y = req.body;
     if (!text(y.name) || !positiveInt(y.capacity)) return res.status(400).json({ error: 'Name and valid capacity are required.' });
-    const result = await pool.query(`UPDATE yachts SET name=$1,description=$2,capacity=$3,home_marina=$4,rezdy_product_id=$5,rezdy_booking_url=$6,amenities=$7::jsonb,active=$8,updated_at=NOW() WHERE id=$9 RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active), Number(req.params.id)]);
+    const result = await pool.query(`UPDATE yachts SET name=$1,description=$2,capacity=$3,home_marina=$4,rezdy_product_id=$5,rezdy_booking_url=$6,amenities=$7::jsonb,active=$8,operational_status=$9,updated_at=NOW() WHERE id=$10 RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active), text(y.operational_status) || 'available', Number(req.params.id)]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Yacht not found.' });
     res.json(result.rows[0]);
   } catch (error) { next(error); }
@@ -179,7 +179,8 @@ app.put('/api/bookings/:id/status', auth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get('*', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+app.get('/{*splat}', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+
 app.use((err, _req, res, _next) => {
   console.error(err);
   const duplicate = err.code === '23505';

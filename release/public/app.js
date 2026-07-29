@@ -56,7 +56,30 @@ async function loadDashboard() {
 }
 async function loadYachts() {
   state.yachts = await api('/api/yachts');
-  $('#yachtGrid').innerHTML = state.yachts.map(yacht => `<article class="card" data-yacht="${yacht.id}"><div class="row"><h2>${esc(yacht.name)}</h2><span class="pill ${yacht.active?'':'off'}">${yacht.active?'ACTIVE':'INACTIVE'}</span></div><div class="capacityNum">${yacht.capacity}</div><p>maximum guests</p><p class="small">${(yacht.amenities||[]).slice(0,3).map(esc).join(' · ')||'No amenities listed'}</p><p class="small">Rezdy: ${esc(yacht.rezdy_product_id||'Not mapped')}</p></article>`).join('');
+  $('#yachtGrid').innerHTML = state.yachts.map(yacht => {
+    const status = yacht.operational_status || 'available';
+    const statusLabel = {
+      available: 'AVAILABLE',
+      on_charter: 'ON CHARTER',
+      cleaning: 'CLEANING',
+      maintenance: 'MAINTENANCE',
+      out_of_service: 'OUT OF SERVICE'
+    }[status] || status.replaceAll('_', ' ').toUpperCase();
+
+    return `<article class="card" data-yacht="${yacht.id}">
+      <div class="row">
+        <h2>${esc(yacht.name)}</h2>
+        <span class="pill ${yacht.active?'':'off'}">${yacht.active?'ACTIVE':'INACTIVE'}</span>
+      </div>
+      <div class="statusRow">
+        <span class="pill operational ${esc(status)}">${esc(statusLabel)}</span>
+      </div>
+      <div class="capacityNum">${yacht.capacity}</div>
+      <p>maximum guests</p>
+      <p class="small">${(yacht.amenities||[]).slice(0,3).map(esc).join(' · ')||'No amenities listed'}</p>
+      <p class="small">Rezdy: ${esc(yacht.rezdy_product_id||'Not mapped')}</p>
+    </article>`;
+  }).join('');
   $$('[data-yacht]').forEach(card => card.onclick = () => openEditor('yacht', state.yachts.find(item => item.id == card.dataset.yacht)));
 }
 async function loadExperiences() {
@@ -97,7 +120,6 @@ $('#newExperience').onclick = () => openEditor('experience');
 $('#newAddon').onclick = () => openEditor('addon');
 $('#newPackage').onclick = () => openEditor('package');
 $('#newBooking').onclick = () => openEditor('booking');
-
 function openEditor(type, item = null) {
   state.type = type;
   state.editing = item;
@@ -108,8 +130,7 @@ function openEditor(type, item = null) {
   $('#editor').showModal();
 }
 function fields(type, x) {
-  if (type === 'yacht') return `${input('name','Yacht name',x.name,true)}${input('capacity','Maximum guests',x.capacity,true,'number')}${input('home_marina','Home marina',x.home_marina)}${input('rezdy_product_id','Rezdy product code',x.rezdy_product_id)}${input('rezdy_booking_url','Rezdy booking URL',x.rezdy_booking_url)}${input('amenities','Amenities, comma separated',(x.amenities||[]).join(', '),false,'text','wide')}${input('description','Description',x.description,false,'textarea','wide')}${select('active','Status',x.active??true,[['true','Active'],['false','Inactive']])}`;
-  if (type === 'experience') return `${select('category','Category',x.category||'private',[['private','Private'],['wedding','Wedding'],['bachelorette','Bachelorette'],['bachelor','Bachelor'],['corporate','Corporate'],['celebration','Celebration']])}${input('name','Experience name',x.name,true)}${input('duration_hours','Duration in hours',x.duration_hours,false,'number')}${select('active','Status',x.active??true,[['true','Active'],['false','Inactive']])}${input('description','Description',x.description,false,'textarea','wide')}`;
+  if (type === 'yacht') return `${input('name','Yacht name',x.name,true)}${input('capacity','Maximum guests',x.capacity,true,'number')}${input('home_marina','Home marina',x.home_marina)}${input('rezdy_product_id','Rezdy product code',x.rezdy_product_id)}${input('rezdy_booking_url','Rezdy booking URL',x.rezdy_booking_url)}${input('amenities','Amenities, comma separated',(x.amenities||[]).join(', '),false,'text','wide')}${input('description','Description',x.description,false,'textarea','wide')}${select('operational_status','Operational status',x.operational_status||'available',[['available','Available'],['on_charter','On charter'],['cleaning','Cleaning'],['maintenance','Maintenance'],['out_of_service','Out of service']])}${select('active','Status',x.active??true,[['true','Active'],['false','Inactive']])}`;
   if (type === 'addon') return `${input('category','Category',x.category,true)}${input('name','Add-on name',x.name,true)}${select('pricing_type','Pricing type',x.pricing_type||'quote',[['flat','Flat'],['per_person','Per person'],['per_hour','Per hour'],['quote','Quote']])}${input('price','Price',x.price,false,'number')}${input('yacht_restrictions','Yacht restrictions, comma separated',(x.yacht_restrictions||[]).join(', '),false,'text','wide')}${select('active','Status',x.active??true,[['true','Active'],['false','Inactive']])}`;
   if (type === 'package') return `${select('experience_id','Experience',x.experience_id||'',state.experiences.map(e=>[String(e.id),e.name]),true)}${input('name','Package name',x.name,true)}${input('base_price','Base price',x.base_price??0,true,'number')}${input('included_guests','Included guests',x.included_guests??1,true,'number')}${input('additional_guest_price','Additional guest price',x.additional_guest_price??0,true,'number')}${select('deposit_type','Deposit type',x.deposit_type||'percentage',[['percentage','Percentage'],['fixed','Fixed amount'],['full','Full payment']])}${input('deposit_value','Deposit value',x.deposit_value??25,true,'number')}${select('active','Status',x.active??true,[['true','Active'],['false','Inactive']])}${input('description','Description',x.description,false,'textarea','wide')}`;
   const activeExperiences = state.experiences.filter(e=>e.active);

@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS yachts (
   rezdy_booking_url TEXT NOT NULL DEFAULT '',
   amenities JSONB NOT NULL DEFAULT '[]'::jsonb,
   active BOOLEAN NOT NULL DEFAULT TRUE,
+  operational_status TEXT NOT NULL DEFAULT 'available' CHECK (operational_status IN ('available','on_charter','cleaning','maintenance','out_of_service')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
