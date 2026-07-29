@@ -18,6 +18,28 @@ const money = value => value == null ? 'Quote' : new Intl.NumberFormat('en-US', 
 const cap = value => value ? String(value).replaceAll('_',' ').replace(/^./, c => c.toUpperCase()) : '';
 const dateTime = value => new Intl.DateTimeFormat('en-US', { dateStyle:'medium', timeStyle:'short' }).format(new Date(value));
 
+function renderFleetStats(yachts) {
+  const stats = {
+    total: yachts.length,
+    available: yachts.filter(yacht => yacht.operational_status === 'available').length,
+    onCharter: yachts.filter(yacht => yacht.operational_status === 'on_charter').length,
+    maintenance: yachts.filter(yacht => yacht.operational_status === 'maintenance').length,
+    capacity: yachts.reduce((sum, yacht) => sum + Number(yacht.capacity || 0), 0)
+  };
+
+  const container = $('#fleetStats');
+  if (!container) return;
+
+  container.innerHTML = `
+    <article class="statCard"><strong>${stats.total}</strong><span>Total yachts</span></article>
+    <article class="statCard"><strong>${stats.available}</strong><span>Available</span></article>
+    <article class="statCard"><strong>${stats.onCharter}</strong><span>On charter</span></article>
+    <article class="statCard"><strong>${stats.maintenance}</strong><span>Maintenance</span></article>
+    <article class="statCard"><strong>${stats.capacity}</strong><span>Guest capacity</span></article>
+  `;
+}
+
+
 async function boot() {
   const session = await api('/api/session');
   showAuth(session.loggedIn);
@@ -56,6 +78,7 @@ async function loadDashboard() {
 }
 async function loadYachts() {
   state.yachts = await api('/api/yachts');
+  renderFleetStats(state.yachts);
   $('#yachtGrid').innerHTML = state.yachts.map(yacht => {
     const status = yacht.operational_status || 'available';
     const statusLabel = {
