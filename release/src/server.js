@@ -6,6 +6,7 @@ import pg from 'pg';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { calculateBookingPrice } from './lib/booking.js';
 
 const { Pool } = pg;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,7 @@ const jsonArray = value => Array.isArray(value) ? value.map(String) : [];
 const numberOrNull = value => value === '' || value == null ? null : Number(value);
 const positiveInt = value => Number.isInteger(Number(value)) && Number(value) > 0;
 const bookingCode = () => `H2OH-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+const numeric = value => Number(value || 0);
 
 app.get('/api/health', async (_req, res, next) => {
   try { const result = await pool.query('SELECT NOW() time'); res.json({ ok: true, databaseTime: result.rows[0].time }); }
@@ -51,14 +53,15 @@ app.post('/api/logout', (req, res) => req.session.destroy(() => res.json({ ok: t
 
 app.get('/api/dashboard', auth, async (_req, res, next) => {
   try {
-    const [yachts, experiences, addOns, packages, bookings] = await Promise.all([
+    const [yachts, experiences, addOns, packages, bookings, tasks] = await Promise.all([
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM yachts'),
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM experiences'),
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM add_ons'),
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM packages'),
-      pool.query("SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE departure_at::date = CURRENT_DATE AND status NOT IN ('cancelled','refunded'))::int today FROM bookings")
+      pool.query("SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE departure_at::date = CURRENT_DATE AND status NOT IN ('cancelled','refunded'))::int today FROM bookings"),
+      pool.query("SELECT COUNT(*) FILTER (WHERE status='open')::int open, COUNT(*) FILTER (WHERE status='open' AND due_at < NOW())::int overdue, COUNT(*) FILTER (WHERE status='open' AND due_at::date = CURRENT_DATE)::int due_today FROM sales_tasks")
     ]);
-    res.json({ yachts: yachts.rows[0], experiences: experiences.rows[0], addOns: addOns.rows[0], packages: packages.rows[0], bookings: bookings.rows[0], rezdyConfigured: Boolean(process.env.REZDY_API_KEY) });
+    res.json({ yachts: yachts.rows[0], experiences: experiences.rows[0], addOns: addOns.rows[0], packages: packages.rows[0], bookings: bookings.rows[0], tasks: tasks.rows[0], rezdyConfigured: Boolean(process.env.REZDY_API_KEY) });
   } catch (error) { next(error); }
 });
 
@@ -67,7 +70,7 @@ app.post('/api/yachts', auth, async (req, res, next) => {
   try {
     const y = req.body;
     if (!text(y.name) || !positiveInt(y.capacity)) return res.status(400).json({ error: 'Name and valid capacity are required.' });
-    const result = await pool.query(`INSERT INTO yachts(name,description,capacity,home_marina,rezdy_product_id,rezdy_booking_url,amenities,active,operational_status) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active), text(y.operational_status) || 'available']);
+    const result = await pool.query(`INSERT INTO yachts(name,description,capacity,home_marina,rezdy_product_id,rezdy_booking_url,amenities,active) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active)]);
     res.status(201).json(result.rows[0]);
   } catch (error) { next(error); }
 });
@@ -75,7 +78,7 @@ app.put('/api/yachts/:id', auth, async (req, res, next) => {
   try {
     const y = req.body;
     if (!text(y.name) || !positiveInt(y.capacity)) return res.status(400).json({ error: 'Name and valid capacity are required.' });
-    const result = await pool.query(`UPDATE yachts SET name=$1,description=$2,capacity=$3,home_marina=$4,rezdy_product_id=$5,rezdy_booking_url=$6,amenities=$7::jsonb,active=$8,operational_status=$9,updated_at=NOW() WHERE id=$10 RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active), text(y.operational_status) || 'available', Number(req.params.id)]);
+    const result = await pool.query(`UPDATE yachts SET name=$1,description=$2,capacity=$3,home_marina=$4,rezdy_product_id=$5,rezdy_booking_url=$6,amenities=$7::jsonb,active=$8,updated_at=NOW() WHERE id=$9 RETURNING *`, [text(y.name), text(y.description), Number(y.capacity), text(y.home_marina), text(y.rezdy_product_id), text(y.rezdy_booking_url), JSON.stringify(jsonArray(y.amenities)), bool(y.active), Number(req.params.id)]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Yacht not found.' });
     res.json(result.rows[0]);
   } catch (error) { next(error); }
@@ -151,26 +154,61 @@ app.get('/api/bookings', auth, async (_req, res, next) => {
     res.json((await pool.query(`SELECT b.*,y.name yacht_name,e.name experience_name,p.name package_name FROM bookings b JOIN yachts y ON y.id=b.yacht_id JOIN experiences e ON e.id=b.experience_id LEFT JOIN packages p ON p.id=b.package_id ORDER BY b.departure_at DESC`)).rows);
   } catch (error) { next(error); }
 });
+app.post('/api/pricing/preview', auth, async (req, res, next) => {
+  try {
+    const b = req.body;
+    const [pkgResult, rulesResult, holidaysResult, paymentResult] = await Promise.all([
+      b.package_id ? pool.query('SELECT * FROM packages WHERE id=$1 AND active=TRUE', [Number(b.package_id)]) : Promise.resolve({ rows: [] }),
+      pool.query("SELECT * FROM business_rules WHERE active=TRUE AND rule_key='marina_fee_per_guest'"),
+      pool.query('SELECT * FROM holiday_rules WHERE active=TRUE'),
+      b.payment_method_id ? pool.query('SELECT * FROM payment_methods WHERE id=$1 AND active=TRUE', [Number(b.payment_method_id)]) : Promise.resolve({ rows: [] })
+    ]);
+    const pricing = calculateBookingPrice({
+      pkg: pkgResult.rows[0], guestCount: Number(b.guest_count), adults: numeric(b.adults),
+      children5Plus: numeric(b.children_5_plus), childrenUnder5: numeric(b.children_under_5),
+      charterDate: b.departure_at, marinaFeePerGuest: numeric(rulesResult.rows[0]?.value_numeric || 20),
+      holidayRules: holidaysResult.rows, paymentMethod: paymentResult.rows[0] || null
+    });
+    res.json(pricing);
+  } catch (error) { next(error); }
+});
+
 app.post('/api/bookings', auth, async (req, res, next) => {
+  const client = await pool.connect();
   try {
     const b = req.body;
     if (!text(b.customer_name) || !text(b.customer_email) || !positiveInt(b.experience_id) || !positiveInt(b.yacht_id) || !positiveInt(b.guest_count) || !text(b.departure_at)) return res.status(400).json({ error: 'Customer, experience, yacht, guest count, and departure are required.' });
-    const yacht = await pool.query('SELECT capacity FROM yachts WHERE id=$1 AND active=TRUE', [Number(b.yacht_id)]);
+    const ageTotal = numeric(b.adults) + numeric(b.children_5_plus) + numeric(b.children_under_5);
+    if (ageTotal > 0 && ageTotal !== Number(b.guest_count)) return res.status(400).json({ error: 'Guest age breakdown must equal total guest count.' });
+    const yacht = await client.query('SELECT capacity FROM yachts WHERE id=$1 AND active=TRUE', [Number(b.yacht_id)]);
     if (!yacht.rows[0]) return res.status(400).json({ error: 'Select an active yacht.' });
     if (Number(b.guest_count) > yacht.rows[0].capacity) return res.status(400).json({ error: 'Guest count exceeds the selected yacht capacity.' });
-    let subtotal = 0;
-    let depositDue = 0;
-    if (b.package_id) {
-      const packageResult = await pool.query('SELECT * FROM packages WHERE id=$1 AND experience_id=$2 AND active=TRUE', [Number(b.package_id), Number(b.experience_id)]);
-      const pkg = packageResult.rows[0];
-      if (!pkg) return res.status(400).json({ error: 'Select a valid package for this experience.' });
-      subtotal = Number(pkg.base_price) + Math.max(0, Number(b.guest_count) - Number(pkg.included_guests)) * Number(pkg.additional_guest_price);
-      depositDue = pkg.deposit_type === 'full' ? subtotal : pkg.deposit_type === 'fixed' ? Number(pkg.deposit_value) : subtotal * Number(pkg.deposit_value) / 100;
+    const [pkgResult, rulesResult, holidaysResult, paymentResult, followUpRule] = await Promise.all([
+      b.package_id ? client.query('SELECT * FROM packages WHERE id=$1 AND experience_id=$2 AND active=TRUE', [Number(b.package_id), Number(b.experience_id)]) : Promise.resolve({ rows: [] }),
+      client.query("SELECT * FROM business_rules WHERE active=TRUE AND rule_key='marina_fee_per_guest'"),
+      client.query('SELECT * FROM holiday_rules WHERE active=TRUE'),
+      b.payment_method_id ? client.query('SELECT * FROM payment_methods WHERE id=$1 AND active=TRUE', [Number(b.payment_method_id)]) : Promise.resolve({ rows: [] }),
+      client.query("SELECT value_numeric FROM business_rules WHERE active=TRUE AND rule_key='default_follow_up_hours'")
+    ]);
+    if (b.package_id && !pkgResult.rows[0]) return res.status(400).json({ error: 'Select a valid package for this experience.' });
+    const pricing = calculateBookingPrice({
+      pkg: pkgResult.rows[0], guestCount: Number(b.guest_count), adults: numeric(b.adults),
+      children5Plus: numeric(b.children_5_plus), childrenUnder5: numeric(b.children_under_5),
+      charterDate: b.departure_at, marinaFeePerGuest: numeric(rulesResult.rows[0]?.value_numeric || 20),
+      holidayRules: holidaysResult.rows, paymentMethod: paymentResult.rows[0] || null
+    });
+    await client.query('BEGIN');
+    const result = await client.query(`INSERT INTO bookings(confirmation_code,customer_name,customer_email,customer_phone,experience_id,package_id,yacht_id,guest_count,adults,children_5_plus,children_under_5,payment_method_id,departure_at,status,subtotal,deposit_due,balance_due,holiday_markup,marina_fee,processing_fee,add_on_total,pricing_snapshot,notes,rezdy_order_number) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23,$24) RETURNING *`, [bookingCode(), text(b.customer_name), text(b.customer_email).toLowerCase(), text(b.customer_phone), Number(b.experience_id), b.package_id ? Number(b.package_id) : null, Number(b.yacht_id), Number(b.guest_count), numeric(b.adults), numeric(b.children_5_plus), numeric(b.children_under_5), b.payment_method_id ? Number(b.payment_method_id) : null, new Date(b.departure_at), text(b.status) || 'inquiry', pricing.subtotal, pricing.depositDue, pricing.balanceDue, pricing.holidayMarkup, pricing.marinaFee, pricing.processingFee, pricing.addOnTotal, JSON.stringify(pricing), text(b.notes), text(b.rezdy_order_number)]);
+    if ((text(b.status) || 'inquiry') === 'inquiry') {
+      const hours = numeric(followUpRule.rows[0]?.value_numeric || 24);
+      await client.query(`INSERT INTO sales_tasks(booking_id,title,task_type,assigned_to,due_at,priority,notes) VALUES($1,$2,'follow_up',$3,NOW()+($4 || ' hours')::interval,'high',$5)`, [result.rows[0].id, `Follow up with ${text(b.customer_name)}`, text(b.assigned_to) || adminEmail, String(hours), 'Automatically created from new inquiry.']);
     }
-    const result = await pool.query(`INSERT INTO bookings(confirmation_code,customer_name,customer_email,customer_phone,experience_id,package_id,yacht_id,guest_count,departure_at,status,subtotal,deposit_due,balance_due,notes,rezdy_order_number) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`, [bookingCode(), text(b.customer_name), text(b.customer_email).toLowerCase(), text(b.customer_phone), Number(b.experience_id), b.package_id ? Number(b.package_id) : null, Number(b.yacht_id), Number(b.guest_count), new Date(b.departure_at), text(b.status) || 'inquiry', subtotal, depositDue, subtotal - depositDue, text(b.notes), text(b.rezdy_order_number)]);
+    await client.query('COMMIT');
     res.status(201).json(result.rows[0]);
-  } catch (error) { next(error); }
+  } catch (error) { await client.query('ROLLBACK').catch(() => {}); next(error); }
+  finally { client.release(); }
 });
+
 app.put('/api/bookings/:id/status', auth, async (req, res, next) => {
   try {
     const result = await pool.query('UPDATE bookings SET status=$1,updated_at=NOW() WHERE id=$2 RETURNING *', [text(req.body.status), Number(req.params.id)]);
@@ -179,12 +217,21 @@ app.put('/api/bookings/:id/status', auth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get('/{*splat}', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+app.get('/api/business-rules', auth, async (_req, res, next) => { try { res.json((await pool.query('SELECT * FROM business_rules ORDER BY label')).rows); } catch (error) { next(error); } });
+app.put('/api/business-rules/:id', auth, async (req, res, next) => { try { const r=req.body; const result=await pool.query('UPDATE business_rules SET label=$1,value_numeric=$2,value_text=$3,description=$4,active=$5,updated_at=NOW() WHERE id=$6 RETURNING *',[text(r.label),numberOrNull(r.value_numeric),text(r.value_text),text(r.description),bool(r.active),Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
+app.get('/api/holiday-rules', auth, async (_req, res, next) => { try { res.json((await pool.query('SELECT * FROM holiday_rules ORDER BY month,day')).rows); } catch (error) { next(error); } });
+app.put('/api/holiday-rules/:id', auth, async (req, res, next) => { try { const r=req.body; const result=await pool.query('UPDATE holiday_rules SET name=$1,month=$2,day=$3,markup_percent=$4,active=$5,updated_at=NOW() WHERE id=$6 RETURNING *',[text(r.name),Number(r.month),Number(r.day),Number(r.markup_percent),bool(r.active),Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
+app.get('/api/payment-methods', auth, async (_req, res, next) => { try { res.json((await pool.query('SELECT * FROM payment_methods ORDER BY name')).rows); } catch (error) { next(error); } });
+app.put('/api/payment-methods/:id', auth, async (req, res, next) => { try { const r=req.body; const result=await pool.query('UPDATE payment_methods SET name=$1,fee_type=$2,fee_value=$3,active=$4,updated_at=NOW() WHERE id=$5 RETURNING *',[text(r.name),text(r.fee_type),Number(r.fee_value),bool(r.active),Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
+app.get('/api/tasks', auth, async (_req, res, next) => { try { res.json((await pool.query(`SELECT t.*,b.confirmation_code,b.customer_name FROM sales_tasks t LEFT JOIN bookings b ON b.id=t.booking_id ORDER BY CASE WHEN t.status='open' THEN 0 ELSE 1 END,t.due_at`)).rows); } catch(error){ next(error); } });
+app.post('/api/tasks', auth, async (req,res,next)=>{ try { const t=req.body; if(!text(t.title)||!text(t.due_at)) return res.status(400).json({error:'Title and due date are required.'}); const result=await pool.query(`INSERT INTO sales_tasks(booking_id,title,task_type,assigned_to,due_at,priority,status,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,[numberOrNull(t.booking_id),text(t.title),text(t.task_type)||'follow_up',text(t.assigned_to)||adminEmail,new Date(t.due_at),text(t.priority)||'normal',text(t.status)||'open',text(t.notes)]); res.status(201).json(result.rows[0]); } catch(error){ next(error); } });
+app.put('/api/tasks/:id', auth, async (req,res,next)=>{ try { const t=req.body; const completed=text(t.status)==='completed'; const result=await pool.query(`UPDATE sales_tasks SET title=$1,task_type=$2,assigned_to=$3,due_at=$4,priority=$5,status=$6,notes=$7,completed_at=CASE WHEN $8 THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$9 RETURNING *`,[text(t.title),text(t.task_type),text(t.assigned_to),new Date(t.due_at),text(t.priority),text(t.status),text(t.notes),completed,Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
 
+app.get('*', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 app.use((err, _req, res, _next) => {
   console.error(err);
   const duplicate = err.code === '23505';
   const invalid = err.code === '23514' || err.code === '22P02';
   res.status(duplicate ? 409 : invalid ? 400 : 500).json({ error: duplicate ? 'That record already exists.' : invalid ? 'One or more values are invalid.' : 'The application encountered an error.' });
 });
-app.listen(port, '0.0.0.0', () => console.log(`H2OH platform running on ${port}`));
+app.listen(port, '0.0.0.0', () => console.log(`H2OH Command Center running on ${port}`));
