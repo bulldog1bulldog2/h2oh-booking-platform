@@ -53,15 +53,19 @@ app.post('/api/logout', (req, res) => req.session.destroy(() => res.json({ ok: t
 
 app.get('/api/dashboard', auth, async (_req, res, next) => {
   try {
-    const [yachts, experiences, addOns, packages, bookings, tasks] = await Promise.all([
+    const [yachts, experiences, addOns, packages, bookings, tasks, leads, pipeline, todayCharters, activity] = await Promise.all([
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM yachts'),
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM experiences'),
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM add_ons'),
       pool.query('SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE active)::int active FROM packages'),
-      pool.query("SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE departure_at::date = CURRENT_DATE AND status NOT IN ('cancelled','refunded'))::int today FROM bookings"),
-      pool.query("SELECT COUNT(*) FILTER (WHERE status='open')::int open, COUNT(*) FILTER (WHERE status='open' AND due_at < NOW())::int overdue, COUNT(*) FILTER (WHERE status='open' AND due_at::date = CURRENT_DATE)::int due_today FROM sales_tasks")
+      pool.query("SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE departure_at::date = CURRENT_DATE AND status NOT IN ('cancelled','refunded'))::int today, COALESCE(SUM(subtotal) FILTER (WHERE date_trunc('month',departure_at)=date_trunc('month',CURRENT_DATE) AND status NOT IN ('cancelled','refunded')),0)::numeric revenue_month FROM bookings"),
+      pool.query("SELECT COUNT(*) FILTER (WHERE status='open')::int open, COUNT(*) FILTER (WHERE status='open' AND due_at < NOW())::int overdue, COUNT(*) FILTER (WHERE status='open' AND due_at::date = CURRENT_DATE)::int due_today FROM sales_tasks"),
+      pool.query("SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE status NOT IN ('won','lost'))::int open, COUNT(*) FILTER (WHERE status='new')::int new FROM leads"),
+      pool.query("SELECT status,COUNT(*)::int count,COALESCE(SUM(estimated_value),0)::numeric value FROM leads GROUP BY status ORDER BY status"),
+      pool.query(`SELECT b.id,b.confirmation_code,b.customer_name,b.departure_at,b.status,y.name yacht_name,e.name experience_name FROM bookings b JOIN yachts y ON y.id=b.yacht_id JOIN experiences e ON e.id=b.experience_id WHERE b.departure_at::date=CURRENT_DATE AND b.status NOT IN ('cancelled','refunded') ORDER BY b.departure_at`),
+      pool.query(`SELECT a.*,l.customer_name lead_name,b.customer_name booking_name FROM activity_events a LEFT JOIN leads l ON l.id=a.lead_id LEFT JOIN bookings b ON b.id=a.booking_id ORDER BY a.created_at DESC LIMIT 10`)
     ]);
-    res.json({ yachts: yachts.rows[0], experiences: experiences.rows[0], addOns: addOns.rows[0], packages: packages.rows[0], bookings: bookings.rows[0], tasks: tasks.rows[0], rezdyConfigured: Boolean(process.env.REZDY_API_KEY) });
+    res.json({ yachts:yachts.rows[0], experiences:experiences.rows[0], addOns:addOns.rows[0], packages:packages.rows[0], bookings:bookings.rows[0], tasks:tasks.rows[0], leads:leads.rows[0], pipeline:pipeline.rows, todayCharters:todayCharters.rows, activity:activity.rows, rezdyConfigured:Boolean(process.env.REZDY_API_KEY) });
   } catch (error) { next(error); }
 });
 
@@ -217,17 +221,47 @@ app.put('/api/bookings/:id/status', auth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+
+app.get('/api/leads', auth, async (_req, res, next) => {
+  try { res.json((await pool.query(`SELECT l.*,COUNT(t.id) FILTER (WHERE t.status='open')::int open_tasks FROM leads l LEFT JOIN sales_tasks t ON t.lead_id=l.id GROUP BY l.id ORDER BY CASE l.status WHEN 'new' THEN 0 WHEN 'follow_up' THEN 1 WHEN 'quote_sent' THEN 2 ELSE 3 END,l.updated_at DESC`)).rows); }
+  catch (error) { next(error); }
+});
+app.post('/api/leads', auth, async (req, res, next) => {
+  const client=await pool.connect();
+  try {
+    const l=req.body;
+    if(!text(l.customer_name)) return res.status(400).json({error:'Customer name is required.'});
+    await client.query('BEGIN');
+    const result=await client.query(`INSERT INTO leads(customer_name,customer_email,customer_phone,event_type,requested_date,guest_count,source,assigned_to,status,estimated_value,lost_reason,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[text(l.customer_name),text(l.customer_email).toLowerCase(),text(l.customer_phone),text(l.event_type)||'private_charter',l.requested_date||null,numberOrNull(l.guest_count),text(l.source)||'website',text(l.assigned_to)||adminEmail,text(l.status)||'new',numeric(l.estimated_value),text(l.lost_reason),text(l.notes)]);
+    const lead=result.rows[0];
+    await client.query(`INSERT INTO activity_events(lead_id,event_type,title,details,actor) VALUES($1,'inquiry',$2,$3,$4)`,[lead.id,`New inquiry from ${lead.customer_name}`,lead.notes,adminEmail]);
+    const hours=(await client.query("SELECT value_numeric FROM business_rules WHERE active=TRUE AND rule_key='default_follow_up_hours'")).rows[0]?.value_numeric||24;
+    await client.query(`INSERT INTO sales_tasks(lead_id,title,task_type,assigned_to,due_at,priority,notes) VALUES($1,$2,'follow_up',$3,NOW()+($4 || ' hours')::interval,'high','Automatically created from new lead.')`,[lead.id,`Follow up with ${lead.customer_name}`,lead.assigned_to,String(hours)]);
+    await client.query('COMMIT'); res.status(201).json(lead);
+  } catch(error){ await client.query('ROLLBACK').catch(()=>{}); next(error); } finally{client.release();}
+});
+app.put('/api/leads/:id', auth, async (req,res,next)=>{
+  const client=await pool.connect();
+  try { const l=req.body; await client.query('BEGIN'); const previous=(await client.query('SELECT * FROM leads WHERE id=$1',[Number(req.params.id)])).rows[0]; if(!previous){await client.query('ROLLBACK');return res.status(404).json({error:'Lead not found.'});}
+    const result=await client.query(`UPDATE leads SET customer_name=$1,customer_email=$2,customer_phone=$3,event_type=$4,requested_date=$5,guest_count=$6,source=$7,assigned_to=$8,status=$9,estimated_value=$10,lost_reason=$11,notes=$12,updated_at=NOW() WHERE id=$13 RETURNING *`,[text(l.customer_name),text(l.customer_email).toLowerCase(),text(l.customer_phone),text(l.event_type),l.requested_date||null,numberOrNull(l.guest_count),text(l.source),text(l.assigned_to)||adminEmail,text(l.status),numeric(l.estimated_value),text(l.lost_reason),text(l.notes),Number(req.params.id)]);
+    if(previous.status!==result.rows[0].status) await client.query(`INSERT INTO activity_events(lead_id,event_type,title,details,actor) VALUES($1,'status_change',$2,$3,$4)`,[result.rows[0].id,`Lead moved to ${result.rows[0].status}`,`Previous status: ${previous.status}`,adminEmail]);
+    await client.query('COMMIT');res.json(result.rows[0]);
+  } catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);} finally{client.release();}
+});
+app.get('/api/activity', auth, async (req,res,next)=>{ try { const leadId=numberOrNull(req.query.lead_id); const result=await pool.query(`SELECT a.*,l.customer_name lead_name,b.customer_name booking_name FROM activity_events a LEFT JOIN leads l ON l.id=a.lead_id LEFT JOIN bookings b ON b.id=a.booking_id WHERE ($1::int IS NULL OR a.lead_id=$1) ORDER BY a.created_at DESC LIMIT 100`,[leadId]);res.json(result.rows);}catch(error){next(error);} });
+app.post('/api/activity', auth, async (req,res,next)=>{ try { const a=req.body;if(!text(a.title))return res.status(400).json({error:'Activity title is required.'});const result=await pool.query(`INSERT INTO activity_events(lead_id,booking_id,event_type,title,details,actor) VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,[numberOrNull(a.lead_id),numberOrNull(a.booking_id),text(a.event_type)||'note',text(a.title),text(a.details),text(a.actor)||adminEmail]);res.status(201).json(result.rows[0]);}catch(error){next(error);} });
+
 app.get('/api/business-rules', auth, async (_req, res, next) => { try { res.json((await pool.query('SELECT * FROM business_rules ORDER BY label')).rows); } catch (error) { next(error); } });
 app.put('/api/business-rules/:id', auth, async (req, res, next) => { try { const r=req.body; const result=await pool.query('UPDATE business_rules SET label=$1,value_numeric=$2,value_text=$3,description=$4,active=$5,updated_at=NOW() WHERE id=$6 RETURNING *',[text(r.label),numberOrNull(r.value_numeric),text(r.value_text),text(r.description),bool(r.active),Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
 app.get('/api/holiday-rules', auth, async (_req, res, next) => { try { res.json((await pool.query('SELECT * FROM holiday_rules ORDER BY month,day')).rows); } catch (error) { next(error); } });
 app.put('/api/holiday-rules/:id', auth, async (req, res, next) => { try { const r=req.body; const result=await pool.query('UPDATE holiday_rules SET name=$1,month=$2,day=$3,markup_percent=$4,active=$5,updated_at=NOW() WHERE id=$6 RETURNING *',[text(r.name),Number(r.month),Number(r.day),Number(r.markup_percent),bool(r.active),Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
 app.get('/api/payment-methods', auth, async (_req, res, next) => { try { res.json((await pool.query('SELECT * FROM payment_methods ORDER BY name')).rows); } catch (error) { next(error); } });
 app.put('/api/payment-methods/:id', auth, async (req, res, next) => { try { const r=req.body; const result=await pool.query('UPDATE payment_methods SET name=$1,fee_type=$2,fee_value=$3,active=$4,updated_at=NOW() WHERE id=$5 RETURNING *',[text(r.name),text(r.fee_type),Number(r.fee_value),bool(r.active),Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
-app.get('/api/tasks', auth, async (_req, res, next) => { try { res.json((await pool.query(`SELECT t.*,b.confirmation_code,b.customer_name FROM sales_tasks t LEFT JOIN bookings b ON b.id=t.booking_id ORDER BY CASE WHEN t.status='open' THEN 0 ELSE 1 END,t.due_at`)).rows); } catch(error){ next(error); } });
-app.post('/api/tasks', auth, async (req,res,next)=>{ try { const t=req.body; if(!text(t.title)||!text(t.due_at)) return res.status(400).json({error:'Title and due date are required.'}); const result=await pool.query(`INSERT INTO sales_tasks(booking_id,title,task_type,assigned_to,due_at,priority,status,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,[numberOrNull(t.booking_id),text(t.title),text(t.task_type)||'follow_up',text(t.assigned_to)||adminEmail,new Date(t.due_at),text(t.priority)||'normal',text(t.status)||'open',text(t.notes)]); res.status(201).json(result.rows[0]); } catch(error){ next(error); } });
+app.get('/api/tasks', auth, async (_req, res, next) => { try { res.json((await pool.query(`SELECT t.*,b.confirmation_code,COALESCE(b.customer_name,l.customer_name) customer_name,l.customer_name lead_name FROM sales_tasks t LEFT JOIN bookings b ON b.id=t.booking_id LEFT JOIN leads l ON l.id=t.lead_id ORDER BY CASE WHEN t.status='open' THEN 0 ELSE 1 END,t.due_at`)).rows); } catch(error){ next(error); } });
+app.post('/api/tasks', auth, async (req,res,next)=>{ try { const t=req.body; if(!text(t.title)||!text(t.due_at)) return res.status(400).json({error:'Title and due date are required.'}); const result=await pool.query(`INSERT INTO sales_tasks(booking_id,lead_id,title,task_type,assigned_to,due_at,priority,status,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[numberOrNull(t.booking_id),numberOrNull(t.lead_id),text(t.title),text(t.task_type)||'follow_up',text(t.assigned_to)||adminEmail,new Date(t.due_at),text(t.priority)||'normal',text(t.status)||'open',text(t.notes)]); res.status(201).json(result.rows[0]); } catch(error){ next(error); } });
 app.put('/api/tasks/:id', auth, async (req,res,next)=>{ try { const t=req.body; const completed=text(t.status)==='completed'; const result=await pool.query(`UPDATE sales_tasks SET title=$1,task_type=$2,assigned_to=$3,due_at=$4,priority=$5,status=$6,notes=$7,completed_at=CASE WHEN $8 THEN COALESCE(completed_at,NOW()) ELSE NULL END,updated_at=NOW() WHERE id=$9 RETURNING *`,[text(t.title),text(t.task_type),text(t.assigned_to),new Date(t.due_at),text(t.priority),text(t.status),text(t.notes),completed,Number(req.params.id)]); res.json(result.rows[0]); } catch(error){ next(error); } });
 
-app.get('*', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+app.get('{*splat}', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 app.use((err, _req, res, _next) => {
   console.error(err);
   const duplicate = err.code === '23505';
