@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const state={yachts:[],experiences:[],addons:[],packages:[],bookings:[],tasks:[],leads:[],rules:[],holidays:[],payments:[],editing:null,type:null};
+const state={yachts:[],experiences:[],addons:[],packages:[],bookings:[],quotes:[],tasks:[],leads:[],rules:[],holidays:[],payments:[],editing:null,type:null};
 const statuses=[['inquiry','Inquiry'],['quote_sent','Quote sent'],['awaiting_deposit','Awaiting deposit'],['deposit_paid','Deposit paid'],['confirmed','Confirmed'],['waivers_pending','Waivers pending'],['ready_to_sail','Ready to sail'],['completed','Completed'],['cancelled','Cancelled'],['refunded','Refunded'],['rescheduled','Rescheduled'],['no_show','No show']];
 const leadStatuses=[['new','New inquiry'],['contacted','Contacted'],['qualified','Qualified'],['quote_sent','Quote sent'],['follow_up','Follow-up'],['deposit_pending','Deposit pending'],['won','Won'],['lost','Lost']];
 const api=async(url,options={})=>{const r=await fetch(url,{headers:{'Content-Type':'application/json'},...options});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed.');return d};
@@ -15,7 +15,7 @@ function go(view){$$('.nav').forEach(n=>n.classList.toggle('active',n.dataset.vi
 $('#loginForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/login',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});showAuth(true);await loadAll()}catch(x){$('#loginError').textContent=x.message}};
 $('#logout').onclick=async()=>{await api('/api/logout',{method:'POST'});showAuth(false)};
 $$('.nav').forEach(b=>b.onclick=()=>go(b.dataset.view));$$('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
-async function loadAll(){await Promise.all([loadDashboard(),loadYachts(),loadExperiences(),loadAddons(),loadPackages(),loadBookings(),loadTasks(),loadLeads(),loadAdmin()]);bindRows()}
+async function loadAll(){await Promise.all([loadDashboard(),loadYachts(),loadExperiences(),loadAddons(),loadPackages(),loadBookings(),loadQuotes(),loadTasks(),loadLeads(),loadAdmin()]);bindRows()}
 async function loadDashboard(){const d=await api('/api/dashboard');$('#metrics').innerHTML=[['Revenue this month',money(d.bookings.revenue_month)],['Today’s charters',d.bookings.today],['Open leads',d.leads.open],['Tasks due today',d.tasks.due_today],['Overdue follow-ups',d.tasks.overdue]].map(x=>`<article class="metric"><span>${x[1]}</span><p>${x[0]}</p></article>`).join('');$('#todayCount').textContent=d.todayCharters.length;
 $('#todayCharters').innerHTML=d.todayCharters.length?d.todayCharters.map(x=>`<div class="scheduleItem"><div class="scheduleMain"><strong>${dt(x.departure_at)}</strong><span class="muted">${esc(x.experience_name)} · ${esc(x.customer_name)}</span></div><span>${esc(x.yacht_name)}</span></div>`).join(''):'<p class="muted">No charters scheduled today.</p>';
 const labels=Object.fromEntries(leadStatuses);$('#pipeline').innerHTML=d.pipeline.length?d.pipeline.map(x=>`<div class="pipelineRow"><span>${esc(labels[x.status]||cap(x.status))}</span><strong>${x.count} · ${money(x.value)}</strong></div>`).join(''):'<p class="muted">No leads in the pipeline yet.</p>';
@@ -26,7 +26,14 @@ async function loadYachts(){state.yachts=await api('/api/yachts');$('#yachtGrid'
 async function loadExperiences(){state.experiences=await api('/api/experiences');$('#experienceTable').innerHTML=table(['Experience','Category','Duration','Status'],state.experiences.map(x=>[esc(x.name),cap(x.category),x.duration_hours?`${x.duration_hours} hours`:'Configurable',x.active?'Active':'Inactive']),state.experiences,'experience')}
 async function loadAddons(){state.addons=await api('/api/add-ons');$('#addonTable').innerHTML=table(['Add-on','Category','Price','Restrictions'],state.addons.map(x=>[esc(x.name),esc(x.category),x.price==null?'Quote':money(x.price),(x.yacht_restrictions||[]).join(', ')||'All yachts']),state.addons,'addon')}
 async function loadPackages(){state.packages=await api('/api/packages');$('#packageTable').innerHTML=table(['Template','Experience','Base','Included','Deposit','Status'],state.packages.map(x=>[esc(x.name),esc(x.experience_name),money(x.base_price),x.included_guests,x.deposit_type==='percentage'?`${x.deposit_value}%`:x.deposit_type==='fixed'?money(x.deposit_value):'Full',x.active?'Active':'Inactive']),state.packages,'package')}
-async function loadBookings(){state.bookings=await api('/api/bookings');$('#bookingTable').innerHTML=state.bookings.length?`<table><thead><tr><th>Confirmation</th><th>Customer</th><th>Departure</th><th>Yacht</th><th>Guests</th><th>Total</th><th>Deposit</th><th>Status</th></tr></thead><tbody>${state.bookings.map(b=>`<tr><td>${esc(b.confirmation_code)}</td><td>${esc(b.customer_name)}</td><td>${dt(b.departure_at)}</td><td>${esc(b.yacht_name)}</td><td>${b.guest_count}</td><td>${money(b.subtotal)}</td><td>${money(b.deposit_due)}</td><td><select class="statusSelect" data-booking-status="${b.id}">${statuses.map(s=>`<option value="${s[0]}" ${b.status===s[0]?'selected':''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>`:'<div class="empty"><h2>No bookings yet</h2></div>';$$('[data-booking-status]').forEach(s=>s.onchange=async()=>{await api(`/api/bookings/${s.dataset.bookingStatus}/status`,{method:'PUT',body:JSON.stringify({status:s.value})});await loadDashboard()})}
+async function loadBookings(){state.bookings=await api('/api/bookings');$('#bookingTable').innerHTML=state.bookings.length?`<table><thead><tr><th>Confirmation</th><th>Customer</th><th>Departure</th><th>Yacht</th><th>Guests</th><th>Total</th><th>Deposit</th><th>Status</th></tr></thead><tbody>${state.bookings.map(b=>`<tr><td>${esc(b.confirmation_code)}</td><td>${esc(b.customer_name)}</td><td>${dt(b.departure_at)}</td><td>${esc(b.yacht_name)}</td><td>${b.guest_count}</td><td>${money(b.subtotal)}</td><td>${money(b.deposit_due)}</td><td><select class="statusSelect" data-booking-status="${b.id}">${statuses.map(s=>`<option value="${s[0]}" ${b.status===s[0]?'selected':''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>`:'<div class="empty"><h2>No bookings yet</h2></div>';$$('[data-booking-status]').forEach(s=>s.onchange=async()=>{await api(`/api/bookings/${s.dataset.bookingStatus}/status`,{method:'PUT',body:JSON.stringify({status:s.value})});await loadDashboard()})}async function loadQuotes(){
+  $('#quoteTable').innerHTML=`
+    <div class="empty">
+      <h2>Quote Builder</h2>
+      <p>The quote API will be connected next.</p>
+    </div>
+  `;
+}
 async function loadTasks(){state.tasks=await api('/api/tasks');$('#taskTable').innerHTML=state.tasks.length?table(['Task','Customer','Assigned','Due','Priority','Status'],state.tasks.map(t=>[esc(t.title),esc(t.customer_name||'General'),esc(t.assigned_to),`<span class="${t.status==='open'&&new Date(t.due_at)<new Date()?'overdue':''}">${dt(t.due_at)}</span>`,`<span class="priority-${t.priority}">${cap(t.priority)}</span>`,cap(t.status)]),state.tasks,'task'):'<div class="empty"><h2>No tasks</h2></div>'}
 async function loadAdmin(){[state.rules,state.holidays,state.payments]=await Promise.all([api('/api/business-rules'),api('/api/holiday-rules'),api('/api/payment-methods')]);$('#ruleTable').innerHTML=table(['Rule','Value','Status'],state.rules.map(r=>[esc(r.label),r.value_numeric??esc(r.value_text),r.active?'Active':'Inactive']),state.rules,'rule');$('#holidayTable').innerHTML=table(['Holiday','Date','Markup','Status'],state.holidays.map(r=>[esc(r.name),`${r.month}/${r.day}`,`${r.markup_percent}%`,r.active?'Active':'Inactive']),state.holidays,'holiday');$('#paymentTable').innerHTML=table(['Method','Fee','Status'],state.payments.map(r=>[esc(r.name),r.fee_type==='percentage'?`${r.fee_value}%`:money(r.fee_value),r.active?'Active':'Inactive']),state.payments,'payment')}
 function bindRows(){$$('[data-type][data-id]').forEach(el=>el.onclick=()=>{const map={yacht:'yachts',experience:'experiences',addon:'addons',package:'packages',task:'tasks',lead:'leads',rule:'rules',holiday:'holidays',payment:'payments'};openEditor(el.dataset.type,state[map[el.dataset.type]].find(x=>x.id==el.dataset.id))})}
@@ -45,7 +52,75 @@ if(t==='rule')return`${input('label','Label',x.label,true)}${input('value_numeri
 if(t==='holiday')return`${input('name','Holiday',x.name,true)}${input('month','Month',x.month,true,'number')}${input('day','Day',x.day,true,'number')}${input('markup_percent','Markup percent',x.markup_percent,true,'number')}${select('active','Status',x.active,[['true','Active'],['false','Inactive']])}`;
 return`${input('name','Payment method',x.name,true)}${select('fee_type','Fee type',x.fee_type,[['percentage','Percentage'],['fixed','Fixed amount']])}${input('fee_value','Fee value',x.fee_value,true,'number')}${select('active','Status',x.active,[['true','Active'],['false','Inactive']])}`}
 async function previewPricing(){const f=Object.fromEntries(new FormData($('#editorForm')));if(!f.guest_count)return;try{const p=await api('/api/pricing/preview',{method:'POST',body:JSON.stringify(f)});$('#pricingPreview').innerHTML=`<h3>Live pricing preview</h3><div class="bookingSummary"><div><span>Total</span><strong>${money(p.subtotal)}</strong></div><div><span>Deposit</span><strong>${money(p.depositDue)}</strong></div><div><span>Balance</span><strong>${money(p.balanceDue)}</strong></div></div><p>Holiday markup: ${money(p.holidayMarkup)} · Marina fee: ${money(p.marinaFee)} · Payment fee: ${money(p.processingFee)}</p>`;$('#pricingPreview').classList.remove('hidden')}catch(e){$('#pricingPreview').classList.add('hidden')}}
-$('#closeEditor').onclick=$('#cancelEditor').onclick=()=>$('#editor').close();
-$('#editorForm').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));if('active'in d)d.active=d.active==='true';if(state.type==='yacht')d.amenities=(d.amenities||'').split(',').map(s=>s.trim()).filter(Boolean);if(state.type==='addon'){d.yacht_restrictions=(d.yacht_restrictions||'').split(',').map(s=>s.trim()).filter(Boolean);d.all_charters=true}const bases={yacht:'/api/yachts',experience:'/api/experiences',addon:'/api/add-ons',package:'/api/packages',booking:'/api/bookings',task:'/api/tasks',lead:'/api/leads',rule:'/api/business-rules',holiday:'/api/holiday-rules',payment:'/api/payment-methods'};try{await api(state.editing?`${bases[state.type]}/${state.editing.id}`:bases[state.type],{method:state.editing?'PUT':'POST',body:JSON.stringify(d)});$('#editor').close();await loadAll()}catch(x){$('#formError').textContent=x.message}};
+$('#closeEditor').onclick=$('#cancelEditor').onclick=()=>$('#editor').close();$('#editorForm').onsubmit=async e=>{
+  e.preventDefault();
+
+  const d=Object.fromEntries(new FormData(e.target));
+
+  if('active' in d){
+    d.active=d.active==='true';
+  }
+
+  if(state.type==='yacht'){
+    d.amenities=(d.amenities||'')
+      .split(',')
+      .map(s=>s.trim())
+      .filter(Boolean);
+  }
+
+  if(state.type==='addon'){
+    d.yacht_restrictions=(d.yacht_restrictions||'')
+      .split(',')
+      .map(s=>s.trim())
+      .filter(Boolean);
+
+    d.all_charters=true;
+  }
+
+  const bases={
+    yacht:'/api/yachts',
+    experience:'/api/experiences',
+    addon:'/api/add-ons',
+    package:'/api/packages',
+    booking:'/api/bookings',
+    task:'/api/tasks',
+    lead:'/api/leads',
+    rule:'/api/business-rules',
+    holiday:'/api/holiday-rules',
+    payment:'/api/payment-methods'
+  };
+
+  try{
+    await api(
+      state.editing
+        ? `${bases[state.type]}/${state.editing.id}`
+        : bases[state.type],
+      {
+        method:state.editing?'PUT':'POST',
+        body:JSON.stringify(d)
+      }
+    );
+
+    $('#editor').close();
+    await loadAll();
+  }catch(x){
+    $('#formError').textContent=x.message;
+  }
+};
+async function loadAll(){
+  await Promise.all([
+    loadDashboard(),
+    loadYachts(),
+    loadExperiences(),
+    loadAddons(),
+    loadPackages(),
+    loadBookings(),
+    loadQuotes(),
+    loadTasks(),
+    loadLeads(),
+    loadAdmin()
+  ]);
+  bindRows();
+}
 $('#findYachts').onclick=async()=>{try{const ys=await api(`/api/yachts/eligible/${Number($('#guestCount').value)}`);$('#capacityResults').innerHTML=ys.map(y=>`<article class="card"><h2>${esc(y.name)}</h2><div class="capacityNum">${y.capacity}</div><p>maximum guests</p></article>`).join('')||'<p>No active yacht can accommodate this group.</p>'}catch(e){$('#capacityResults').innerHTML=`<p class="error">${esc(e.message)}</p>`}};
 boot();

@@ -1,18 +1,208 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>H2OH Command Center</title><link rel="stylesheet" href="/styles.css"></head><body>
-<header><div class="brand"><strong>H2OH</strong><span>Command Center</span></div><button id="logout" class="ghost hidden">Log out</button></header>
-<main><section id="login" class="panel login"><p class="eyebrow">STAFF ACCESS</p><h1>Welcome aboard</h1><p>Sign in to manage sales, bookings, pricing, fleet, and operations.</p><form id="loginForm"><label>Email<input name="email" type="email" value="mack@h2ohcruises.com" required></label><label>Password<input name="password" type="password" required></label><button>Sign in</button><p class="error" id="loginError"></p></form></section>
-<section id="app" class="hidden shell"><aside>
-<button data-view="dashboard" class="nav active">Dashboard</button><button data-view="leads" class="nav">Sales CRM</button><button data-view="tasks" class="nav">Follow-ups & Tasks</button><button data-view="bookings" class="nav">Bookings</button><button data-view="fleet" class="nav">Fleet</button><button data-view="experiences" class="nav">Charter Catalog</button><button data-view="packages" class="nav">Package Templates</button><button data-view="addons" class="nav">Add-ons</button><button data-view="administration" class="nav">Administration</button><button data-view="capacity" class="nav">Capacity Finder</button>
-</aside><div class="content">
-<section id="dashboard" class="view"><div class="title"><div><p class="eyebrow">H2OH COMMAND CENTER</p><h1>Dashboard</h1><p>Sales, reservations, pricing, and operational activity in one place.</p></div></div><div id="metrics" class="metrics"></div><div class="dashboardGrid"><section class="panel dashboardPanel"><div class="panelHead"><h2>Today’s charters</h2><span id="todayCount" class="pill"></span></div><div id="todayCharters"></div></section><section class="panel dashboardPanel"><div class="panelHead"><h2>Sales pipeline</h2></div><div id="pipeline"></div></section><section class="panel dashboardPanel"><div class="panelHead"><h2>Follow-ups requiring attention</h2><button class="linkButton" data-go="tasks">View tasks</button></div><div id="dashboardTasks"></div></section><section class="panel dashboardPanel"><div class="panelHead"><h2>Recent activity</h2></div><div id="activityFeed"></div></section></div></section>
-<section id="leads" class="view hidden"><div class="title"><div><p class="eyebrow">SALES CRM</p><h1>Leads & Opportunities</h1><p>Track every inquiry from first contact through deposit or lost opportunity.</p></div><button id="newLead">+ New lead</button></div><div id="leadPipeline" class="pipelineCards"></div><div id="leadTable" class="panel tablewrap"></div></section><section id="tasks" class="view hidden"><div class="title"><div><p class="eyebrow">SALES CRM</p><h1>Follow-ups & Tasks</h1><p>Keep every inquiry moving and make sure no customer falls through the cracks.</p></div><button id="newTask">+ Add task</button></div><div id="taskTable" class="panel tablewrap"></div></section>
-<section id="bookings" class="view hidden"><div class="title"><div><p class="eyebrow">RESERVATIONS</p><h1>Bookings</h1><p>Create inquiries with a permanent pricing snapshot and automatic sales follow-up.</p></div><button id="newBooking">+ Create booking</button></div><div id="bookingTable" class="panel tablewrap"></div></section>
-<section id="fleet" class="view hidden"><div class="title"><div><p class="eyebrow">FLEET</p><h1>Yachts</h1></div><button id="newYacht">+ Add yacht</button></div><div id="yachtGrid" class="cards"></div></section>
-<section id="experiences" class="view hidden"><div class="title"><div><p class="eyebrow">CATALOG</p><h1>Charter Experiences</h1></div><button id="newExperience">+ Add experience</button></div><div id="experienceTable" class="panel tablewrap"></div></section>
-<section id="packages" class="view hidden"><div class="title"><div><p class="eyebrow">TEMPLATES</p><h1>Package Templates</h1><p>Reusable pricing templates for each charter experience.</p></div><button id="newPackage">+ Add package</button></div><div id="packageTable" class="panel tablewrap"></div></section>
-<section id="addons" class="view hidden"><div class="title"><div><p class="eyebrow">UPGRADES</p><h1>Add-ons</h1></div><button id="newAddon">+ Add add-on</button></div><div id="addonTable" class="panel tablewrap"></div></section>
-<section id="administration" class="view hidden"><div class="title"><div><p class="eyebrow">ADMINISTRATION</p><h1>Business Rules</h1><p>Change pricing behavior without editing code.</p></div></div><h2>General rules</h2><div id="ruleTable" class="panel tablewrap adminBlock"></div><h2>Holiday pricing</h2><div id="holidayTable" class="panel tablewrap adminBlock"></div><h2>Payment methods</h2><div id="paymentTable" class="panel tablewrap"></div></section>
-<section id="capacity" class="view hidden"><div class="title"><div><p class="eyebrow">BOOKING RULE</p><h1>Capacity Finder</h1></div></div><div class="panel capacity"><label>Number of guests<input id="guestCount" type="number" min="1" value="25"></label><button id="findYachts">Find eligible yachts</button><div id="capacityResults" class="cards compact"></div></div></section>
-</div></section></main>
-<dialog id="editor"><form id="editorForm"><div class="dialogHead"><div><p class="eyebrow" id="editorEyebrow"></p><h2 id="editorTitle"></h2></div><button type="button" id="closeEditor" class="icon">×</button></div><div id="editorFields" class="formgrid"></div><div id="pricingPreview" class="pricingPreview hidden"></div><p id="formError" class="error"></p><div class="actions"><button type="button" id="cancelEditor" class="secondary">Cancel</button><button>Save</button></div></form></dialog>
-<script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>H2OH Command Center</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+
+<body>
+    <header>
+        <div class="brand"><strong>H2OH</strong><span>Command Center</span></div><button id="logout"
+            class="ghost hidden">Log out</button>
+    </header>
+    <main>
+        <section id="login" class="panel login">
+            <p class="eyebrow">STAFF ACCESS</p>
+            <h1>Welcome aboard</h1>
+            <p>Sign in to manage sales, bookings, pricing, fleet, and operations.</p>
+            <form id="loginForm"><label>Email<input name="email" type="email" value="mack@h2ohcruises.com"
+                        required></label><label>Password<input name="password" type="password"
+                        required></label><button>Sign in</button>
+                <p class="error" id="loginError"></p>
+            </form>
+        </section>
+        <section id="app" class="hidden shell">
+            <aside>
+                <button data-view="dashboard" class="nav active">Dashboard</button><button data-view="leads"
+                    class="nav">Sales CRM<button data-view="quotes" class="nav">Quote Builder</button></button><button
+                    data-view="tasks" class="nav">Follow-ups & Tasks</button><button data-view="bookings"
+                    class="nav">Bookings</button><button data-view="fleet" class="nav">Fleet</button><button
+                    data-view="experiences" class="nav">Charter Catalog</button><button data-view="packages"
+                    class="nav">Package Templates</button><button data-view="addons" class="nav">Add-ons</button><button
+                    data-view="administration" class="nav">Administration</button><button data-view="capacity"
+                    class="nav">Capacity Finder</button>
+            </aside>
+            <div class="content">
+                <section id="dashboard" class="view">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">H2OH COMMAND CENTER</p>
+                            <h1>Dashboard</h1>
+                            <p>Sales, reservations, pricing, and operational activity in one place.</p>
+                        </div>
+                    </div>
+                    <div id="metrics" class="metrics"></div>
+                    <div class="dashboardGrid">
+                        <section class="panel dashboardPanel">
+                            <div class="panelHead">
+                                <h2>Today’s charters</h2><span id="todayCount" class="pill"></span>
+                            </div>
+                            <div id="todayCharters"></div>
+                        </section>
+                        <section class="panel dashboardPanel">
+                            <div class="panelHead">
+                                <h2>Sales pipeline</h2>
+                            </div>
+                            <div id="pipeline"></div>
+                        </section>
+                        <section class="panel dashboardPanel">
+                            <div class="panelHead">
+                                <h2>Follow-ups requiring attention</h2><button class="linkButton" data-go="tasks">View
+                                    tasks</button>
+                            </div>
+                            <div id="dashboardTasks"></div>
+                        </section>
+                        <section class="panel dashboardPanel">
+                            <div class="panelHead">
+                                <h2>Recent activity</h2>
+                            </div>
+                            <div id="activityFeed"></div>
+                        </section>
+                    </div>
+                </section>
+                <section id="leads" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">SALES CRM</p>
+                            <h1>Leads & Opportunities</h1>
+                            <p>Track every inquiry from first contact through deposit or lost opportunity.</p>
+                        </div><button id="newLead">+ New lead</button>
+                    </div>
+                    <div id="leadPipeline" class="pipelineCards"></div>
+                    <div id="leadTable" class="panel tablewrap"></div>
+                </section><section id="quotes" class="view hidden">
+    <div class="title">
+        <div>
+            <p class="eyebrow">SALES CRM</p>
+            <h1>Quote Builder</h1>
+            <p>Create, edit, and manage customer quotes.</p>
+        </div>
+        <button id="newQuote">+ New Quote</button>
+    </div>
+
+    <div id="quoteTable" class="panel tablewrap">
+        <div class="empty">
+            <h2>Quote Builder</h2>
+            <p>The quote list will be connected next.</p>
+        </div>
+    </div>
+</section>
+                <section id="tasks" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">SALES CRM</p>
+                            <h1>Follow-ups & Tasks</h1>
+                            <p>Keep every inquiry moving and make sure no customer falls through the cracks.</p>
+                        </div><button id="newTask">+ Add task</button>
+                    </div>
+                    <div id="taskTable" class="panel tablewrap"></div>
+                </section>
+                <section id="bookings" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">RESERVATIONS</p>
+                            <h1>Bookings</h1>
+                            <p>Create inquiries with a permanent pricing snapshot and automatic sales follow-up.</p>
+                        </div><button id="newBooking">+ Create booking</button>
+                    </div>
+                    <div id="bookingTable" class="panel tablewrap"></div>
+                </section>
+                <section id="fleet" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">FLEET</p>
+                            <h1>Yachts</h1>
+                        </div><button id="newYacht">+ Add yacht</button>
+                    </div>
+                    <div id="yachtGrid" class="cards"></div>
+                </section>
+                <section id="experiences" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">CATALOG</p>
+                            <h1>Charter Experiences</h1>
+                        </div><button id="newExperience">+ Add experience</button>
+                    </div>
+                    <div id="experienceTable" class="panel tablewrap"></div>
+                </section>
+                <section id="packages" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">TEMPLATES</p>
+                            <h1>Package Templates</h1>
+                            <p>Reusable pricing templates for each charter experience.</p>
+                        </div><button id="newPackage">+ Add package</button>
+                    </div>
+                    <div id="packageTable" class="panel tablewrap"></div>
+                </section>
+                <section id="addons" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">UPGRADES</p>
+                            <h1>Add-ons</h1>
+                        </div><button id="newAddon">+ Add add-on</button>
+                    </div>
+                    <div id="addonTable" class="panel tablewrap"></div>
+                </section>
+                <section id="administration" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">ADMINISTRATION</p>
+                            <h1>Business Rules</h1>
+                            <p>Change pricing behavior without editing code.</p>
+                        </div>
+                    </div>
+                    <h2>General rules</h2>
+                    <div id="ruleTable" class="panel tablewrap adminBlock"></div>
+                    <h2>Holiday pricing</h2>
+                    <div id="holidayTable" class="panel tablewrap adminBlock"></div>
+                    <h2>Payment methods</h2>
+                    <div id="paymentTable" class="panel tablewrap"></div>
+                </section>
+                <section id="capacity" class="view hidden">
+                    <div class="title">
+                        <div>
+                            <p class="eyebrow">BOOKING RULE</p>
+                            <h1>Capacity Finder</h1>
+                        </div>
+                    </div>
+                    <div class="panel capacity"><label>Number of guests<input id="guestCount" type="number" min="1"
+                                value="25"></label><button id="findYachts">Find eligible yachts</button>
+                        <div id="capacityResults" class="cards compact"></div>
+                    </div>
+                </section>
+            </div>
+        </section>
+    </main>
+    <dialog id="editor">
+        <form id="editorForm">
+            <div class="dialogHead">
+                <div>
+                    <p class="eyebrow" id="editorEyebrow"></p>
+                    <h2 id="editorTitle"></h2>
+                </div><button type="button" id="closeEditor" class="icon">×</button>
+            </div>
+            <div id="editorFields" class="formgrid"></div>
+            <div id="pricingPreview" class="pricingPreview hidden"></div>
+            <p id="formError" class="error"></p>
+            <div class="actions"><button type="button" id="cancelEditor"
+                    class="secondary">Cancel</button><button>Save</button></div>
+        </form>
+    </dialog>
+    <script src="/app.js"></script>
+</body>
+
+</html>

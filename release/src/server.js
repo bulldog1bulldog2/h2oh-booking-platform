@@ -235,7 +235,7 @@ app.post('/api/leads', auth, async (req, res, next) => {
     const result=await client.query(`INSERT INTO leads(customer_name,customer_email,customer_phone,event_type,requested_date,guest_count,source,assigned_to,status,estimated_value,lost_reason,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[text(l.customer_name),text(l.customer_email).toLowerCase(),text(l.customer_phone),text(l.event_type)||'private_charter',l.requested_date||null,numberOrNull(l.guest_count),text(l.source)||'website',text(l.assigned_to)||adminEmail,text(l.status)||'new',numeric(l.estimated_value),text(l.lost_reason),text(l.notes)]);
     const lead=result.rows[0];
     await client.query(`INSERT INTO activity_events(lead_id,event_type,title,details,actor) VALUES($1,'inquiry',$2,$3,$4)`,[lead.id,`New inquiry from ${lead.customer_name}`,lead.notes,adminEmail]);
-    const hours=(await client.query("SELECT value_numeric FROM business_rules WHERE active=TRUE AND rule_key='default_follow_up_hours'")).rows[0]?.value_numeric||24;
+   const hours=(await client.query("SELECT value_numeric FROM business_rules WHERE active = TRUE AND rule_key = 'default_follow_up_hours'")).rows[0]?.value_numeric || 24;
     await client.query(`INSERT INTO sales_tasks(lead_id,title,task_type,assigned_to,due_at,priority,notes) VALUES($1,$2,'follow_up',$3,NOW()+($4 || ' hours')::interval,'high','Automatically created from new lead.')`,[lead.id,`Follow up with ${lead.customer_name}`,lead.assigned_to,String(hours)]);
     await client.query('COMMIT'); res.status(201).json(lead);
   } catch(error){ await client.query('ROLLBACK').catch(()=>{}); next(error); } finally{client.release();}
