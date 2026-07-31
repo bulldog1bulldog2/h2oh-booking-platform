@@ -221,7 +221,70 @@ app.put('/api/bookings/:id/status', auth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get('/api/quotes', auth, async (_req, res, next) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        q.*,
+        y.name AS yacht_name,
+        e.name AS experience_name,
+        p.name AS package_name
+      FROM quotes q
+      JOIN yachts y ON y.id = q.yacht_id
+      JOIN experiences e ON e.id = q.experience_id
+      LEFT JOIN packages p ON p.id = q.package_id
+      ORDER BY q.created_at DESC
+    `);
 
+    res.json(result.rows);
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/quotes', auth, async (req, res, next) => {
+  try {
+    const q = req.body;
+
+    if (!text(q.customer_name)) {
+      return res.status(400).json({ error: 'Customer name is required.' });
+    }
+
+    if (!numberOrNull(q.experience_id) || !numberOrNull(q.yacht_id)) {
+      return res.status(400).json({
+        error: 'Experience and yacht are required.'
+      });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO quotes (
+        quote_code,
+        customer_name,
+        customer_email,
+        experience_id,
+        yacht_id,
+        guest_count,
+        charter_at,
+        created_by
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      RETURNING *`,
+      [
+        `Q${Date.now()}`,
+        text(q.customer_name),
+        text(q.customer_email).toLowerCase(),
+        numberOrNull(q.experience_id),
+        numberOrNull(q.yacht_id),
+        1,
+        new Date(),
+        adminEmail
+      ]
+    );
+
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    next(error);
+  }
+});
 app.get('/api/leads', auth, async (_req, res, next) => {
   try { res.json((await pool.query(`SELECT l.*,COUNT(t.id) FILTER (WHERE t.status='open')::int open_tasks FROM leads l LEFT JOIN sales_tasks t ON t.lead_id=l.id GROUP BY l.id ORDER BY CASE l.status WHEN 'new' THEN 0 WHEN 'follow_up' THEN 1 WHEN 'quote_sent' THEN 2 ELSE 3 END,l.updated_at DESC`)).rows); }
   catch (error) { next(error); }
