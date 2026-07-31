@@ -710,6 +710,27 @@ $("#findYachts").onclick = async () => {
     $("#capacityResults").innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
 };
-$("#convertQuote").onclick = () =>
-  alert("Quote to Booking conversion is coming next.");
+$("#convertQuote").onclick = async () => {
+  try {
+    if (!state.editing || state.type !== "quote") {
+      alert("Open a quote first, then click Convert to Booking.");
+      return;
+    }
+
+    const result = await api(
+      `/api/quotes/${state.editing.id}/convert`,
+      { method: "POST" },
+    );
+
+    alert(`Booking ${result.booking.confirmation_code} created.`);
+
+    $("#editor").close();
+    await loadQuotes();
+    await loadBookings();
+    await loadDashboard();
+    go("bookings");
+  } catch (error) {
+    alert(error.message);
+  }
+};
 boot();

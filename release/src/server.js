@@ -280,9 +280,127 @@ app.post('/api/quotes', auth, async (req, res, next) => {
       ]
     );
 
+
     res.status(201).json(result.rows[0]);
   } catch (error) {
     next(error);
+  }
+});
+app.post('/api/quotes/:id/convert', auth, async (req, res, next) => {
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const quoteResult = await client.query(
+      `SELECT *
+       FROM quotes
+       WHERE id = $1
+       FOR UPDATE`,
+      [Number(req.params.id)]
+    );
+
+    const quote = quoteResult.rows[0];
+
+    if (!quote) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Quote not found.' });
+    }
+
+    if (quote.status === 'converted') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This quote has already been converted.' });
+    }
+
+    const confirmationCode = `H2OH-${Date.now()}`;
+
+    const bookingResult = await client.query(
+      `INSERT INTO bookings (
+        confirmation_code,
+        customer_name,
+        customer_email,
+        customer_phone,
+        experience_id,
+        package_id,
+        yacht_id,
+        guest_count,
+        departure_at,
+        status,
+        subtotal,
+        deposit_due,
+        balance_due,
+        notes,
+        adults,
+        children_5_plus,
+        children_under_5,
+        payment_method_id,
+        pricing_snapshot
+      )
+      VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,
+        'inquiry',$10,$11,$12,$13,$14,$15,$16,$17,$18
+      )
+      RETURNING *`,
+      [
+        confirmationCode,
+        quote.customer_name,
+        quote.customer_email,
+        quote.customer_phone,
+        quote.experience_id,
+        quote.package_id,
+        quote.yacht_id,
+        quote.guest_count,
+        quote.charter_at,
+        quote.subtotal,
+        quote.deposit_due,
+        quote.balance_due,
+        quote.notes,
+        quote.adults,
+        quote.children_5_plus,
+        quote.children_under_5,
+        quote.payment_method_id,
+        quote.pricing_snapshot
+      ]
+    );
+
+    const booking = bookingResult.rows[0];
+
+    await client.query(
+      `INSERT INTO booking_add_ons (
+        booking_id,
+        add_on_id,
+        quantity,
+        unit_price
+      )
+      SELECT
+        $1,
+        add_on_id,
+        quantity,
+        unit_price
+      FROM quote_add_ons
+      WHERE quote_id = $2`,
+      [booking.id, quote.id]
+    );
+
+    await client.query(
+      `UPDATE quotes
+       SET status = 'converted',
+           updated_at = NOW()
+       WHERE id = $1`,
+      [quote.id]
+    );
+
+    await client.query('COMMIT');
+
+    res.status(201).json({
+      booking,
+      quote_id: quote.id
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
   }
 });
 app.get('/api/leads', auth, async (_req, res, next) => {
