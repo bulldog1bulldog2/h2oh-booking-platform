@@ -286,6 +286,101 @@ app.post('/api/quotes', auth, async (req, res, next) => {
     next(error);
   }
 });
+app.put('/api/quotes/:id', auth, async (req, res, next) => {
+  try {
+    const q = req.body;
+    const quoteId = Number(req.params.id);
+
+    const currentResult = await pool.query(
+      'SELECT * FROM quotes WHERE id = $1',
+      [quoteId]
+    );
+
+    const current = currentResult.rows[0];
+
+    if (!current) {
+      return res.status(404).json({ error: 'Quote not found.' });
+    }
+
+    const nextStatus = text(q.status) || current.status;
+
+    const stopFollowUps = [
+      'accepted',
+      'declined',
+      'expired',
+      'converted'
+    ].includes(nextStatus);
+
+    const becomingSent =
+      nextStatus === 'sent' &&
+      current.status !== 'sent';
+
+    const result = await pool.query(
+      `UPDATE quotes
+       SET customer_name = $1,
+           customer_email = $2,
+           customer_phone = $3,
+           experience_id = $4,
+           package_id = $5,
+           yacht_id = $6,
+           guest_count = $7,
+           adults = $8,
+           children_5_plus = $9,
+           children_under_5 = $10,
+           payment_method_id = $11,
+           charter_at = $12,
+           valid_until = $13,
+           status = $14,
+           notes = $15,
+           sent_at = CASE
+             WHEN $16 THEN COALESCE(sent_at, NOW())
+             ELSE sent_at
+           END,
+           next_follow_up_at = CASE
+             WHEN $17 THEN NULL
+             WHEN $16 THEN NOW() + INTERVAL '24 hours'
+             ELSE next_follow_up_at
+           END,
+           follow_up_stage = CASE
+             WHEN $17 THEN follow_up_stage
+             WHEN $16 THEN 0
+             ELSE follow_up_stage
+           END,
+           follow_up_enabled = CASE
+             WHEN $17 THEN FALSE
+             WHEN $16 THEN TRUE
+             ELSE follow_up_enabled
+           END,
+           updated_at = NOW()
+       WHERE id = $18
+       RETURNING *`,
+      [
+        text(q.customer_name) || current.customer_name,
+        text(q.customer_email).toLowerCase(),
+        text(q.customer_phone),
+        numberOrNull(q.experience_id) || current.experience_id,
+        numberOrNull(q.package_id),
+        numberOrNull(q.yacht_id) || current.yacht_id,
+        numberOrNull(q.guest_count) || current.guest_count,
+        numberOrNull(q.adults) ?? current.adults,
+        numberOrNull(q.children_5_plus) ?? current.children_5_plus,
+        numberOrNull(q.children_under_5) ?? current.children_under_5,
+        numberOrNull(q.payment_method_id),
+        q.charter_at ? new Date(q.charter_at) : current.charter_at,
+        q.valid_until || current.valid_until,
+        nextStatus,
+        text(q.notes),
+        becomingSent,
+        stopFollowUps,
+        quoteId
+      ]
+    );
+
+    res.json(result.rows[0]);
+  } catch (error) {
+    next(error);
+  }
+});
 app.post('/api/quotes/:id/convert', auth, async (req, res, next) => {
   const client = await pool.connect();
 
