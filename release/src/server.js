@@ -1,5 +1,6 @@
 import express from 'express';
 import session from 'express-session';
+import connectPgSimple from 'connect-pg-simple';
 import helmet from 'helmet';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
@@ -16,17 +17,32 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false
 });
+const PostgresSessionStore = connectPgSimple(session);
 const adminEmail = String(process.env.ADMIN_EMAIL || 'mack@h2ohcruises.com').toLowerCase();
 const adminHash = bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'change-me-now', 12);
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: '1mb' }));
-app.use(session({
-  secret: process.env.SESSION_SECRET || 'development-only-secret',
-  resave: false,
-  saveUninitialized: false,
-  cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 8 * 60 * 60 * 1000 }
-}));
+app.set('trust proxy', 1);
+
+app.use(
+  session({
+    store: new PostgresSessionStore({
+      pool,
+      tableName: 'user_sessions',
+      createTableIfMissing: true
+    }),
+    secret: process.env.SESSION_SECRET || 'development-only-secret',
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 8 * 60 * 60 * 1000
+    }
+  })
+);
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 const auth = (req, res, next) => req.session.user ? next() : res.status(401).json({ error: 'Please sign in.' });
