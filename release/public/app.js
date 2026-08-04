@@ -48,56 +48,7 @@ async function loadAll() {
   ]);
   bindRows();
 }
-async function loadDashboard() {
-  const d = await api("/api/dashboard");
-  $("#metrics").innerHTML = [
-    ["Revenue this month", money(d.bookings.revenue_month)],
-    ["Today’s charters", d.bookings.today],
-    ["Open leads", d.leads.open],
-    ["Tasks due today", d.tasks.due_today],
-    ["Overdue follow-ups", d.tasks.overdue],
-  ]
-    .map(
-      (x) =>
-        `<article class="metric"><span>${x[1]}</span><p>${x[0]}</p></article>`,
-    )
-    .join("");
-  $("#todayCount").textContent = d.todayCharters.length;
-  $("#todayCharters").innerHTML = d.todayCharters.length
-    ? d.todayCharters
-        .map(
-          (x) =>
-            `<div class="scheduleItem"><div class="scheduleMain"><strong>${dt(x.departure_at)}</strong><span class="muted">${esc(x.experience_name)} · ${esc(x.customer_name)}</span></div><span>${esc(x.yacht_name)}</span></div>`,
-        )
-        .join("")
-    : '<p class="muted">No charters scheduled today.</p>';
-  const labels = Object.fromEntries(leadStatuses);
-  $("#pipeline").innerHTML = d.pipeline.length
-    ? d.pipeline
-        .map(
-          (x) =>
-            `<div class="pipelineRow"><span>${esc(labels[x.status] || cap(x.status))}</span><strong>${x.count} · ${money(x.value)}</strong></div>`,
-        )
-        .join("")
-    : '<p class="muted">No leads in the pipeline yet.</p>';
-  const attention = state.tasks.filter((t) => t.status === "open").slice(0, 6);
-  $("#dashboardTasks").innerHTML = attention.length
-    ? attention
-        .map(
-          (t) =>
-            `<div class="taskItem"><div class="taskMain"><strong>${esc(t.title)}</strong><span class="muted">${esc(t.customer_name || "General")} · ${esc(t.assigned_to)}</span></div><span class="${new Date(t.due_at) < new Date() ? "overdue" : ""}">${dt(t.due_at)}</span></div>`,
-        )
-        .join("")
-    : '<p class="muted">No open tasks.</p>';
-  $("#activityFeed").innerHTML = d.activity.length
-    ? d.activity
-        .map(
-          (a) =>
-            `<div class="feedItem"><div class="feedMain"><strong>${esc(a.title)}</strong><span class="muted">${esc(a.lead_name || a.booking_name || a.actor || "System")}</span></div><span class="feedMeta">${dt(a.created_at)}</span></div>`,
-        )
-        .join("")
-    : '<p class="muted">Activity will appear as the team works leads and bookings.</p>';
-}
+
 async function loadLeads() {
   state.leads = await api("/api/leads");
   const counts = Object.fromEntries(
@@ -212,24 +163,7 @@ async function loadBookings() {
       }),
   );
 }
-async function loadQuotes() {
-  state.quotes = await api("/api/quotes");
-  $("#quoteTable").innerHTML = state.quotes.length
-    ? table(
-        ["Quote", "Customer", "Experience", "Yacht", "Guests", "Charter date"],
-        state.quotes.map((q) => [
-          esc(q.quote_code),
-          `${esc(q.customer_name)}<div class="muted">${esc(q.customer_email || "")}</div>`,
-          esc(q.experience_name || q.experience_id),
-          esc(q.yacht_name || q.yacht_id),
-          q.guest_count || "—",
-          dt(q.charter_at),
-        ]),
-        state.quotes,
-        "quote",
-      )
-    : '<div class="empty"><h2>No quotes yet</h2></div>';
-}
+
 async function loadTasks() {
   state.tasks = await api("/api/tasks");
   $("#taskTable").innerHTML = state.tasks.length
@@ -314,7 +248,6 @@ $("#newExperience").onclick = () => openEditor("experience");
 $("#newAddon").onclick = () => openEditor("addon");
 $("#newPackage").onclick = () => openEditor("package");
 $("#newBooking").onclick = () => openEditor("booking");
-$("#newQuote").onclick = () => openEditor("quote");
 $("#newTask").onclick = () => openEditor("task");
 $("#newLead").onclick = () => openEditor("lead");
 function input(n, l, v = "", req = false, t = "text", cls = "") {
@@ -629,27 +562,5 @@ $("#findYachts").onclick = async () => {
     $("#capacityResults").innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
 };
-$("#convertQuote").onclick = async () => {
-  try {
-    if (!state.editing || state.type !== "quote") {
-      alert("Open a quote first, then click Convert to Booking.");
-      return;
-    }
 
-    const result = await api(
-      `/api/quotes/${state.editing.id}/convert`,
-      { method: "POST" },
-    );
-
-    alert(`Booking ${result.booking.confirmation_code} created.`);
-
-    $("#editor").close();
-    await loadQuotes();
-    await loadBookings();
-    await loadDashboard();
-    go("bookings");
-  } catch (error) {
-    alert(error.message);
-  }
-};
 boot();
