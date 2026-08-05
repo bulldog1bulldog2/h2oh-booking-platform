@@ -17,7 +17,7 @@ async function loadQuote() {
 
         const data = await response.json();
         const q = data.quote;
-
+updateTimeline(q);
         guestName.textContent = `Welcome aboard, ${q.customer_name}!`;
 
         experienceName.textContent =

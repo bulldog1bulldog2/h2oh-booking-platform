@@ -217,3 +217,86 @@ button:focus-visible {
     width: 100%;
   }
 }
+.voyage-progress h2 {
+  margin-bottom: 24px;
+}
+
+.timeline {
+  display: grid;
+  gap: 0;
+}
+
+.timeline-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 16px;
+  min-height: 92px;
+}
+
+.timeline-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 42px;
+  bottom: 0;
+  left: 20px;
+  width: 3px;
+  border-radius: 999px;
+  background: #dbe8eb;
+}
+
+.timeline-icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 3px solid #dbe8eb;
+  border-radius: 50%;
+  color: var(--muted);
+  background: var(--white);
+  font-weight: 800;
+}
+
+.timeline-text {
+  padding-top: 4px;
+}
+
+.timeline-text strong {
+  display: block;
+  color: var(--navy);
+  font-size: 1.05rem;
+}
+
+.timeline-text span {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.timeline-step.active .timeline-icon,
+.timeline-step.complete .timeline-icon {
+  border-color: var(--ocean);
+  color: var(--white);
+  background: var(--ocean);
+}
+
+.timeline-step.complete:not(:last-child)::after {
+  background: var(--ocean);
+}
+
+.timeline-step.current .timeline-icon {
+  border-color: var(--ocean);
+  color: var(--ocean-dark);
+  background: var(--sky);
+  box-shadow: 0 0 0 6px rgba(12, 136, 168, 0.12);
+}
+
+@media (max-width: 680px) {
+  .timeline-step {
+    grid-template-columns: 42px 1fr;
+    gap: 12px;
+  }
+}
