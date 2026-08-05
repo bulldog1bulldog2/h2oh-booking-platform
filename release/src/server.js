@@ -66,6 +66,9 @@ app.post('/api/login', async (req, res) => {
   res.json({ ok: true, user: req.session.user });
 });
 app.post('/api/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
+app.get("/v/:guestToken", (req, res) => {
+    res.sendFile(path.join(__dirname, "../public/portal.html"));
+});
 app.get('/api/portal/quotes/:guestToken', async (req, res, next) => {
   try {
     const guestToken = text(req.params.guestToken);
