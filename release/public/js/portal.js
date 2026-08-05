@@ -3,7 +3,12 @@ const token = window.location.pathname.split("/").pop();
 const guestName = document.getElementById("guestName");
 const experienceName = document.getElementById("experienceName");
 const quoteSummary = document.getElementById("quoteSummary");
-
+const guestAdults = document.getElementById("guestAdults");
+const guestChildren5Plus = document.getElementById("guestChildren5Plus");
+const guestChildrenUnder5 = document.getElementById("guestChildrenUnder5");
+const guestTotal = document.getElementById("guestTotal");
+const saveGuestCount = document.getElementById("saveGuestCount");
+const guestCountStatus = document.getElementById("guestCountStatus");
 loadQuote();
 
 async function loadQuote() {
@@ -18,6 +23,11 @@ async function loadQuote() {
         const data = await response.json();
         const q = data.quote;
         updateTimeline(q);
+        guestAdults.value = q.adults ?? 0;
+guestChildren5Plus.value = q.children_5_plus ?? 0;
+guestChildrenUnder5.value = q.children_under_5 ?? 0;
+
+updateGuestTotal();
         guestName.textContent = `Welcome aboard, ${q.customer_name}!`;
 
         experienceName.textContent =
@@ -132,4 +142,206 @@ function updateTimeline(quote) {
             step.classList.add("current");
         }
     });
+}
+const changeRequestForm = document.getElementById("changeRequestForm");
+const changeRequestInput = document.getElementById("changeRequest");
+const changeRequestStatus = document.getElementById("changeRequestStatus");
+const submitChangeRequest = document.getElementById("submitChangeRequest");
+
+changeRequestForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const message = changeRequestInput.value.trim();
+
+    if (!message) {
+        showChangeRequestStatus(
+            "Please describe the change you would like to request.",
+            "error"
+        );
+        return;
+    }
+
+    submitChangeRequest.disabled = true;
+    submitChangeRequest.textContent = "Sending...";
+    showChangeRequestStatus("Sending your request...", "");
+
+    try {
+        const response = await fetch(
+            `/api/portal/quotes/${encodeURIComponent(token)}/change-requests`,
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    message
+                })
+            }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Unable to send your request.");
+        }
+
+        changeRequestForm.reset();
+
+        showChangeRequestStatus(
+            data.message,
+            "success"
+        );
+
+    } catch (error) {
+
+        showChangeRequestStatus(
+            error.message,
+            "error"
+        );
+
+        console.error(error);
+
+    } finally {
+
+        submitChangeRequest.disabled = false;
+        submitChangeRequest.textContent = "Send Request";
+
+    }
+});
+
+function showChangeRequestStatus(message, type) {
+
+    changeRequestStatus.textContent = message;
+
+    changeRequestStatus.classList.remove(
+        "success",
+        "error"
+    );
+
+    if (type) {
+        changeRequestStatus.classList.add(type);
+    }
+}
+[
+    guestAdults,
+    guestChildren5Plus,
+    guestChildrenUnder5
+].forEach((input) => {
+    input?.addEventListener("input", updateGuestTotal);
+});
+
+saveGuestCount?.addEventListener("click", async () => {
+    const adults = Number(guestAdults.value);
+    const children5Plus = Number(guestChildren5Plus.value);
+    const childrenUnder5 = Number(guestChildrenUnder5.value);
+
+    const values = [
+        adults,
+        children5Plus,
+        childrenUnder5
+    ];
+
+    if (
+        values.some(
+            (value) => !Number.isInteger(value) || value < 0
+        )
+    ) {
+        showGuestCountStatus(
+            "Guest counts must be whole numbers of zero or greater.",
+            "error"
+        );
+        return;
+    }
+
+    const total = adults + children5Plus + childrenUnder5;
+
+    if (total < 1) {
+        showGuestCountStatus(
+            "A charter must have at least one guest.",
+            "error"
+        );
+        return;
+    }
+
+    saveGuestCount.disabled = true;
+    saveGuestCount.textContent = "Saving...";
+
+    showGuestCountStatus(
+        "Saving your guest count...",
+        ""
+    );
+
+    try {
+        const response = await fetch(
+            `/api/portal/quotes/${encodeURIComponent(token)}`,
+            {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    adults,
+                    children_5_plus: children5Plus,
+                    children_under_5: childrenUnder5
+                })
+            }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                data.error || "Unable to update the guest count."
+            );
+        }
+
+        guestTotal.textContent = data.guests.guest_count;
+
+        showGuestCountStatus(
+            data.message,
+            "success"
+        );
+
+        const guestSummary = document.querySelector(
+            "#quoteSummary .summary-item:nth-child(2) .summary-value"
+        );
+
+        if (guestSummary) {
+            guestSummary.textContent = data.guests.guest_count;
+        }
+    } catch (error) {
+        showGuestCountStatus(
+            error.message,
+            "error"
+        );
+
+        console.error(error);
+    } finally {
+        saveGuestCount.disabled = false;
+        saveGuestCount.textContent = "Save Guest Count";
+    }
+});
+
+function updateGuestTotal() {
+    const adults = Number(guestAdults?.value || 0);
+    const children5Plus =
+        Number(guestChildren5Plus?.value || 0);
+    const childrenUnder5 =
+        Number(guestChildrenUnder5?.value || 0);
+
+    guestTotal.textContent =
+        adults + children5Plus + childrenUnder5;
+}
+
+function showGuestCountStatus(message, type) {
+    guestCountStatus.textContent = message;
+
+    guestCountStatus.classList.remove(
+        "success",
+        "error"
+    );
+
+    if (type) {
+        guestCountStatus.classList.add(type);
+    }
 }

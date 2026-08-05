@@ -300,3 +300,127 @@ button:focus-visible {
     gap: 12px;
   }
 }
+.section-description {
+  max-width: 720px;
+  margin: -8px 0 24px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.change-request-card form {
+  display: grid;
+  gap: 12px;
+}
+
+.change-request-card label {
+  color: var(--navy);
+  font-weight: 800;
+}
+
+.change-request-card textarea {
+  width: 100%;
+  min-height: 140px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: #fbfeff;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.change-request-card textarea:focus {
+  border-color: var(--ocean);
+  outline: 3px solid rgba(12, 136, 168, 0.14);
+}
+
+.request-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+#changeRequestStatus {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+#changeRequestStatus.success {
+  color: #177245;
+}
+
+#changeRequestStatus.error {
+  color: #a12620;
+}
+
+@media (max-width: 680px) {
+  .request-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+.guest-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.guest-editor-grid label {
+  display: grid;
+  gap: 8px;
+  color: var(--navy);
+  font-weight: 800;
+}
+
+.guest-editor-grid input {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  background: #fbfeff;
+  font: inherit;
+  font-size: 1.1rem;
+}
+
+.guest-editor-grid input:focus {
+  border-color: var(--ocean);
+  outline: 3px solid rgba(12, 136, 168, 0.14);
+}
+
+.guest-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 22px;
+}
+
+#guestCountStatus {
+  min-height: 24px;
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+#guestCountStatus.success {
+  color: #177245;
+}
+
+#guestCountStatus.error {
+  color: #a12620;
+}
+
+@media (max-width: 680px) {
+  .guest-editor-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .guest-editor-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

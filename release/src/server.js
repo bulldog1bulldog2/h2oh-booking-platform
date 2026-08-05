@@ -205,6 +205,290 @@ app.get('/api/portal/quotes/:guestToken', async (req, res, next) => {
     next(error);
   }
 });
+app.patch('/api/portal/quotes/:guestToken', async (req, res, next) => {
+  const client = await pool.connect();
+
+  try {
+    const guestToken = text(req.params.guestToken);
+
+    const quoteResult = await client.query(
+      `SELECT
+         q.*,
+         y.capacity AS yacht_capacity
+       FROM quotes q
+       JOIN yachts y ON y.id = q.yacht_id
+       WHERE q.guest_token::text = $1
+         AND q.guest_access_enabled = TRUE
+       FOR UPDATE`,
+      [guestToken],
+    );
+
+    const quote = quoteResult.rows[0];
+
+    if (!quote) {
+      return res.status(404).json({
+        error: 'Quote portal not found.',
+      });
+    }
+
+    if (!quote.guest_editing_enabled) {
+      return res.status(403).json({
+        error: 'Guest editing is not currently enabled for this quote.',
+      });
+    }
+
+    const allowedFields = [
+      'adults',
+      'children_5_plus',
+      'children_under_5',
+    ];
+
+    const suppliedFields = Object.keys(req.body);
+
+    if (!suppliedFields.length) {
+      return res.status(400).json({
+        error: 'No changes were supplied.',
+      });
+    }
+
+    const unsupportedFields = suppliedFields.filter(
+      field => !allowedFields.includes(field),
+    );
+
+    if (unsupportedFields.length) {
+      return res.status(400).json({
+        error: `These fields cannot be edited here: ${unsupportedFields.join(', ')}`,
+      });
+    }
+
+    const adults =
+      req.body.adults === undefined
+        ? Number(quote.adults)
+        : Number(req.body.adults);
+
+    const children5Plus =
+      req.body.children_5_plus === undefined
+        ? Number(quote.children_5_plus)
+        : Number(req.body.children_5_plus);
+
+    const childrenUnder5 =
+      req.body.children_under_5 === undefined
+        ? Number(quote.children_under_5)
+        : Number(req.body.children_under_5);
+
+    const guestValues = [
+      adults,
+      children5Plus,
+      childrenUnder5,
+    ];
+
+    if (
+      guestValues.some(
+        value => !Number.isInteger(value) || value < 0,
+      )
+    ) {
+      return res.status(400).json({
+        error: 'Guest counts must be whole numbers of zero or greater.',
+      });
+    }
+
+    const guestCount =
+      adults +
+      children5Plus +
+      childrenUnder5;
+
+    if (guestCount < 1) {
+      return res.status(400).json({
+        error: 'A charter must have at least one guest.',
+      });
+    }
+
+    if (guestCount > Number(quote.yacht_capacity)) {
+      return res.status(400).json({
+        error: `This yacht can accommodate no more than ${quote.yacht_capacity} guests.`,
+      });
+    }
+
+    const oldValues = {
+      adults: Number(quote.adults),
+      children_5_plus: Number(quote.children_5_plus),
+      children_under_5: Number(quote.children_under_5),
+      guest_count: Number(quote.guest_count),
+    };
+
+    const newValues = {
+      adults,
+      children_5_plus: children5Plus,
+      children_under_5: childrenUnder5,
+      guest_count: guestCount,
+    };
+
+    const changed =
+      oldValues.adults !== newValues.adults ||
+      oldValues.children_5_plus !== newValues.children_5_plus ||
+      oldValues.children_under_5 !== newValues.children_under_5 ||
+      oldValues.guest_count !== newValues.guest_count;
+
+    if (!changed) {
+      return res.json({
+        ok: true,
+        message: 'No guest-count changes were needed.',
+        guests: newValues,
+      });
+    }
+
+    await client.query('BEGIN');
+
+    const nextVersion = Number(quote.current_version) + 1;
+
+    const updatedResult = await client.query(
+      `UPDATE quotes
+       SET adults = $1,
+           children_5_plus = $2,
+           children_under_5 = $3,
+           guest_count = $4,
+           approval_status = 'pending',
+           current_version = $5,
+           guest_last_edited_at = NOW(),
+           customer_replied_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $6
+       RETURNING *`,
+      [
+        adults,
+        children5Plus,
+        childrenUnder5,
+        guestCount,
+        nextVersion,
+        quote.id,
+      ],
+    );
+
+    const updatedQuote = updatedResult.rows[0];
+
+    await client.query(
+      `INSERT INTO quote_versions (
+         quote_id,
+         version_number,
+         source,
+         created_by,
+         change_summary,
+         quote_snapshot
+       )
+       VALUES ($1, $2, 'guest', $3, $4, $5::jsonb)`,
+      [
+        quote.id,
+        nextVersion,
+        quote.customer_email || quote.customer_name,
+        'Guest updated party size',
+        JSON.stringify(updatedQuote),
+      ],
+    );
+
+    await client.query(
+      `INSERT INTO quote_portal_events (
+         quote_id,
+         event_type,
+         actor_type,
+         event_data
+       )
+       VALUES ($1, 'guest_count_updated', 'guest', $2::jsonb)`,
+      [
+        quote.id,
+        JSON.stringify({
+          old: oldValues,
+          new: newValues,
+          version: nextVersion,
+          submittedAt: new Date().toISOString(),
+        }),
+      ],
+    );
+
+    await client.query('COMMIT');
+
+    res.json({
+      ok: true,
+      message:
+        'Your guest count was updated and sent to H2OH for pricing review.',
+      guests: newValues,
+      approval_status: 'pending',
+      current_version: nextVersion,
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+app.post('/api/portal/quotes/:guestToken/change-requests', async (req, res, next) => {
+  try {
+    const guestToken = text(req.params.guestToken);
+    const message = text(req.body.message);
+
+    if (!message) {
+      return res.status(400).json({
+        error: 'Please describe the change you would like to request.',
+      });
+    }
+
+    if (message.length > 2000) {
+      return res.status(400).json({
+        error: 'Your request must be 2,000 characters or fewer.',
+      });
+    }
+
+    const quoteResult = await pool.query(
+      `SELECT id, quote_code, customer_name
+       FROM quotes
+       WHERE guest_token::text = $1
+         AND guest_access_enabled = TRUE`,
+      [guestToken],
+    );
+
+    const quote = quoteResult.rows[0];
+
+    if (!quote) {
+      return res.status(404).json({
+        error: 'Quote portal not found.',
+      });
+    }
+
+    await pool.query(
+      `INSERT INTO quote_portal_events (
+         quote_id,
+         event_type,
+         actor_type,
+         event_data
+       )
+       VALUES ($1, 'change_requested', 'guest', $2::jsonb)`,
+      [
+        quote.id,
+        JSON.stringify({
+          message,
+          quoteCode: quote.quote_code,
+          customerName: quote.customer_name,
+          submittedAt: new Date().toISOString(),
+        }),
+      ],
+    );
+
+    await pool.query(
+      `UPDATE quotes
+       SET customer_replied_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [quote.id],
+    );
+
+    res.status(201).json({
+      ok: true,
+      message: 'Your request has been sent to the H2OH team.',
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 app.get('/api/dashboard', auth, async (_req, res, next) => {
   try {
     const [yachts, experiences, addOns, packages, bookings, tasks, leads, pipeline, todayCharters, activity] = await Promise.all([

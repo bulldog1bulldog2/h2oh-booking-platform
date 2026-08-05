@@ -89,9 +89,73 @@
         </div>
 
     </section>
+<section class="card guest-editor-card">
+    <p class="eyebrow">YOUR PARTY</p>
+    <h2>Guest Count</h2>
 
+    <div class="guest-editor-grid">
+        <label>
+            Adults
+            <input id="guestAdults" type="number" min="0" step="1">
+        </label>
+
+        <label>
+            Children age 5+
+            <input id="guestChildren5Plus" type="number" min="0" step="1">
+        </label>
+
+        <label>
+            Children under 5
+            <input id="guestChildrenUnder5" type="number" min="0" step="1">
+        </label>
+    </div>
+
+    <div class="guest-editor-footer">
+        <strong>
+            Total guests:
+            <span id="guestTotal">0</span>
+        </strong>
+
+        <button id="saveGuestCount" type="button">
+            Save Guest Count
+        </button>
+    </div>
+
+    <p id="guestCountStatus" aria-live="polite"></p>
+</section>
     <section class="card">
+<section class="card change-request-card">
+    <p class="eyebrow">CUSTOMIZE YOUR VOYAGE</p>
+    <h2>Request a Change</h2>
 
+    <p class="section-description">
+        Tell us what you would like to change. Captain Mack and the H2OH team
+        will review your request and help chart the best course.
+    </p>
+
+    <form id="changeRequestForm">
+        <label for="changeRequest">
+            What would you like to change?
+        </label>
+
+        <textarea
+            id="changeRequest"
+            name="message"
+            rows="5"
+            maxlength="2000"
+            placeholder="Example: We would like to add four guests and ask about transportation."
+            required
+        ></textarea>
+
+        <div class="request-actions">
+            <button type="submit" id="submitChangeRequest">
+                Send Request
+            </button>
+
+            <span id="changeRequestStatus" aria-live="polite"></span>
+        </div>
+    </form>
+</section>
         <h2>Captain Mack</h2>
 
         <p>
