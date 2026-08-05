@@ -66,7 +66,142 @@ app.post('/api/login', async (req, res) => {
   res.json({ ok: true, user: req.session.user });
 });
 app.post('/api/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
+app.get('/api/portal/quotes/:guestToken', async (req, res, next) => {
+  try {
+    const guestToken = text(req.params.guestToken);
 
+    const quoteResult = await pool.query(
+      `SELECT
+         q.id,
+         q.quote_code,
+         q.customer_name,
+         q.experience_id,
+         q.package_id,
+         q.yacht_id,
+         q.guest_count,
+         q.adults,
+         q.children_5_plus,
+         q.children_under_5,
+         q.charter_at,
+         q.valid_until,
+         q.status,
+         q.subtotal,
+         q.deposit_due,
+         q.balance_due,
+         q.pricing_snapshot,
+         q.guest_editing_enabled,
+         q.approval_status,
+         q.current_version,
+         q.accepted_at,
+         y.name AS yacht_name,
+         y.capacity AS yacht_capacity,
+         y.amenities AS yacht_amenities,
+         e.name AS experience_name,
+         e.description AS experience_description,
+         p.name AS package_name,
+         p.description AS package_description
+       FROM quotes q
+       JOIN yachts y ON y.id = q.yacht_id
+       JOIN experiences e ON e.id = q.experience_id
+       LEFT JOIN packages p ON p.id = q.package_id
+       WHERE q.guest_token::text = $1
+         AND q.guest_access_enabled = TRUE`,
+      [guestToken],
+    );
+
+    const quote = quoteResult.rows[0];
+
+    if (!quote) {
+      return res.status(404).json({ error: 'Quote portal not found.' });
+    }
+
+    const addOnsResult = await pool.query(
+      `SELECT
+         qa.add_on_id,
+         a.name,
+         a.category,
+         qa.quantity,
+         qa.unit_price,
+         qa.line_total
+       FROM quote_add_ons qa
+       JOIN add_ons a ON a.id = qa.add_on_id
+       WHERE qa.quote_id = $1
+       ORDER BY a.category, a.name`,
+      [quote.id],
+    );
+
+    await pool.query(
+      `UPDATE quotes
+       SET guest_last_viewed_at = NOW()
+       WHERE id = $1`,
+      [quote.id],
+    );
+
+    await pool.query(
+      `INSERT INTO quote_portal_events (
+         quote_id,
+         event_type,
+         actor_type,
+         event_data
+       )
+       VALUES ($1, 'portal_viewed', 'guest', $2::jsonb)`,
+      [
+        quote.id,
+        JSON.stringify({
+          userAgent: req.get('user-agent') || '',
+          ip: req.ip || '',
+        }),
+      ],
+    );
+
+    res.json({
+      quote: {
+        quote_code: quote.quote_code,
+        customer_name: quote.customer_name,
+        charter_at: quote.charter_at,
+        valid_until: quote.valid_until,
+        status: quote.status,
+        guest_count: quote.guest_count,
+        adults: quote.adults,
+        children_5_plus: quote.children_5_plus,
+        children_under_5: quote.children_under_5,
+        yacht: {
+          id: quote.yacht_id,
+          name: quote.yacht_name,
+          capacity: quote.yacht_capacity,
+          amenities: quote.yacht_amenities || [],
+        },
+        experience: {
+          id: quote.experience_id,
+          name: quote.experience_name,
+          description: quote.experience_description || '',
+        },
+        package: quote.package_id
+          ? {
+              id: quote.package_id,
+              name: quote.package_name,
+              description: quote.package_description || '',
+            }
+          : null,
+        add_ons: addOnsResult.rows,
+        pricing: {
+          subtotal: quote.subtotal,
+          deposit_due: quote.deposit_due,
+          balance_due: quote.balance_due,
+          snapshot: quote.pricing_snapshot || {},
+        },
+        portal: {
+          editing_enabled: quote.guest_editing_enabled,
+          approval_status: quote.approval_status,
+          current_version: quote.current_version,
+          accepted_at: quote.accepted_at,
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 app.get('/api/dashboard', auth, async (_req, res, next) => {
   try {
     const [yachts, experiences, addOns, packages, bookings, tasks, leads, pipeline, todayCharters, activity] = await Promise.all([
