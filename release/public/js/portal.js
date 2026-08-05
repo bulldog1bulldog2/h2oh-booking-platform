@@ -17,7 +17,7 @@ async function loadQuote() {
 
         const data = await response.json();
         const q = data.quote;
-updateTimeline(q);
+        updateTimeline(q);
         guestName.textContent = `Welcome aboard, ${q.customer_name}!`;
 
         experienceName.textContent =
@@ -77,4 +77,59 @@ updateTimeline(q);
 
         console.error(err);
     }
+}
+function updateTimeline(quote) {
+    const steps = [
+        document.getElementById("stepQuote"),
+        document.getElementById("stepCustomize"),
+        document.getElementById("stepApprove"),
+        document.getElementById("stepDeposit"),
+        document.getElementById("stepBooked")
+    ];
+
+    steps.forEach(step => {
+        step.classList.remove("active", "complete", "current");
+    });
+
+    let current = 1;
+
+    switch (quote.status) {
+        case "draft":
+            current = 2;
+            break;
+
+        case "approved":
+        case "accepted":
+            current = 3;
+            break;
+
+        case "awaiting_deposit":
+            current = 4;
+            break;
+
+        case "converted":
+        case "deposit_paid":
+        case "confirmed":
+            current = 5;
+            break;
+
+        default:
+            current = 2;
+    }
+
+    steps.forEach((step, index) => {
+        const stepNumber = index + 1;
+        const icon = step.querySelector(".timeline-icon");
+
+        if (stepNumber < current) {
+            step.classList.add("complete");
+            icon.textContent = "✓";
+        } else {
+            icon.textContent = String(stepNumber);
+        }
+
+        if (stepNumber === current) {
+            step.classList.add("current");
+        }
+    });
 }
