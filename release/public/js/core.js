@@ -13,6 +13,7 @@ const state = {
   holidays: [],
   payments: [],
   editing: null,
+  quoteDiscountCode: null,
   type: null,
 };
 const statuses = [

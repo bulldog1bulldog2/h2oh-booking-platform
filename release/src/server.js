@@ -66,6 +66,102 @@ app.post('/api/login', async (req, res) => {
   res.json({ ok: true, user: req.session.user });
 });
 app.post('/api/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
+app.post('/api/discount-codes/validate', auth, async (req, res, next) => {
+  try {
+    const code = text(req.body.code).toUpperCase();
+
+    if (!code) {
+      return res.status(400).json({
+        error: 'Enter a discount code.',
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT
+         dc.*,
+         COUNT(dcr.id)::int AS uses_count
+       FROM discount_codes dc
+       LEFT JOIN discount_code_redemptions dcr
+         ON dcr.discount_code_id = dc.id
+       WHERE UPPER(dc.code) = $1
+       GROUP BY dc.id`,
+      [code],
+    );
+
+    const discount = result.rows[0];
+
+    if (!discount) {
+      return res.status(404).json({
+        error: 'Discount code not found.',
+      });
+    }
+
+    if (!discount.active) {
+      return res.status(400).json({
+        error: 'This discount code is inactive.',
+      });
+    }
+
+    const now = new Date();
+
+    if (
+      discount.valid_from &&
+      new Date(discount.valid_from) > now
+    ) {
+      return res.status(400).json({
+        error: 'This discount code is not active yet.',
+      });
+    }
+
+    if (
+      discount.valid_until &&
+      new Date(discount.valid_until) < now
+    ) {
+      return res.status(400).json({
+        error: 'This discount code has expired.',
+      });
+    }
+
+    if (
+      discount.max_uses !== null &&
+      Number(discount.uses_count) >= Number(discount.max_uses)
+    ) {
+      return res.status(400).json({
+        error: 'This discount code has reached its usage limit.',
+      });
+    }
+
+    res.json({
+      ok: true,
+      discountCode: {
+        id: discount.id,
+        code: discount.code,
+        discountPercent: Number(discount.discount_percent),
+        discountTargets: Array.isArray(discount.discount_targets)
+          ? discount.discount_targets
+          : [],
+        maxUses:
+          discount.max_uses === null
+            ? null
+            : Number(discount.max_uses),
+        usesCount: Number(discount.uses_count || 0),
+        remainingUses:
+          discount.max_uses === null
+            ? null
+            : Math.max(
+                0,
+                Number(discount.max_uses) -
+                  Number(discount.uses_count || 0),
+              ),
+        validFrom: discount.valid_from,
+        validUntil: discount.valid_until,
+        description: discount.description,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 app.get("/v/:guestToken", (req, res) => {
     res.sendFile(path.join(__dirname, "../public/portal.html"));
 });
@@ -489,6 +585,125 @@ app.post('/api/portal/quotes/:guestToken/change-requests', async (req, res, next
     next(error);
   }
 });
+app.get('/api/quotes/pending-review', auth, async (_req, res, next) => {
+  try {
+    const result = await pool.query(`
+      SELECT DISTINCT ON (q.id)
+        q.id AS quote_id,
+        q.quote_code,
+        q.customer_name,
+        q.customer_email,
+        q.status,
+        q.approval_status,
+        q.current_version,
+        q.guest_count,
+        q.adults,
+        q.children_5_plus,
+        q.children_under_5,
+        q.updated_at,
+        e.id AS event_id,
+        e.event_type,
+        e.actor_type,
+        e.event_data,
+        e.created_at AS event_created_at
+      FROM quotes q
+      JOIN quote_portal_events e
+        ON e.quote_id = q.id
+      WHERE q.approval_status = 'pending'
+        AND e.actor_type = 'guest'
+        AND e.event_type IN (
+          'guest_count_updated',
+          'change_requested'
+        )
+      ORDER BY q.id, e.created_at DESC
+    `);
+
+    res.json(result.rows);
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/quotes/:id/approve-customer-changes', auth, async (req, res, next) => {
+  const client = await pool.connect();
+
+  try {
+    const quoteId = Number(req.params.id);
+
+    if (!Number.isInteger(quoteId) || quoteId < 1) {
+      return res.status(400).json({
+        error: 'Invalid quote id.',
+      });
+    }
+
+    await client.query('BEGIN');
+
+    const quoteResult = await client.query(
+      `SELECT *
+       FROM quotes
+       WHERE id = $1
+       FOR UPDATE`,
+      [quoteId],
+    );
+
+    const quote = quoteResult.rows[0];
+
+    if (!quote) {
+      await client.query('ROLLBACK');
+
+      return res.status(404).json({
+        error: 'Quote not found.',
+      });
+    }
+
+    if (quote.approval_status !== 'pending') {
+      await client.query('ROLLBACK');
+
+      return res.status(400).json({
+        error: 'This quote does not have customer changes awaiting approval.',
+      });
+    }
+
+    const updatedResult = await client.query(
+      `UPDATE quotes
+       SET approval_status = 'approved',
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [quoteId],
+    );
+
+    await client.query(
+      `INSERT INTO quote_portal_events (
+         quote_id,
+         event_type,
+         actor_type,
+         event_data
+       )
+       VALUES ($1, 'customer_changes_approved', 'staff', $2::jsonb)`,
+      [
+        quoteId,
+        JSON.stringify({
+          version: quote.current_version,
+          approvedAt: new Date().toISOString(),
+          approvedBy: req.session?.user?.email || null,
+        }),
+      ],
+    );
+
+    await client.query('COMMIT');
+
+    res.json({
+      ok: true,
+      message: 'Customer changes approved.',
+      quote: updatedResult.rows[0],
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
+  }
+});
 app.get('/api/dashboard', auth, async (_req, res, next) => {
   try {
     const [yachts, experiences, addOns, packages, bookings, tasks, leads, pipeline, todayCharters, activity] = await Promise.all([
@@ -606,11 +821,17 @@ app.post('/api/pricing/preview', auth, async (req, res, next) => {
       b.payment_method_id ? pool.query('SELECT * FROM payment_methods WHERE id=$1 AND active=TRUE', [Number(b.payment_method_id)]) : Promise.resolve({ rows: [] })
     ]);
     const pricing = calculateBookingPrice({
-      pkg: pkgResult.rows[0], guestCount: Number(b.guest_count), adults: numeric(b.adults),
-      children5Plus: numeric(b.children_5_plus), childrenUnder5: numeric(b.children_under_5),
-      charterDate: b.departure_at, marinaFeePerGuest: numeric(rulesResult.rows[0]?.value_numeric || 20),
-      holidayRules: holidaysResult.rows, paymentMethod: paymentResult.rows[0] || null
-    });
+  pkg: pkgResult.rows[0],
+  guestCount: Number(b.guest_count),
+  adults: numeric(b.adults),
+  children5Plus: numeric(b.children_5_plus),
+  childrenUnder5: numeric(b.children_under_5),
+  charterDate: b.departure_at,
+  marinaFeePerGuest: numeric(rulesResult.rows[0]?.value_numeric || 20),
+  holidayRules: holidaysResult.rows,
+  paymentMethod: paymentResult.rows[0] || null,
+  addOns: Array.isArray(b.add_ons) ? b.add_ons : [],
+});
     res.json(pricing);
   } catch (error) { next(error); }
 });
@@ -726,6 +947,7 @@ app.post('/api/quotes', auth, async (req, res, next) => {
 });
 app.put('/api/quotes/:id', auth, async (req, res, next) => {
   try {
+
     const q = req.body;
     const quoteId = Number(req.params.id);
 
@@ -752,71 +974,315 @@ app.put('/api/quotes/:id', auth, async (req, res, next) => {
     const becomingSent =
       nextStatus === 'sent' &&
       current.status !== 'sent';
+const quoteAddOnsResult = await pool.query(
+  `SELECT
+     qa.add_on_id,
+     a.name,
+     a.category,
+     qa.quantity,
+     qa.unit_price,
+     qa.line_total,
+     qa.calculated_unit_price,
+     qa.price_overridden,
+     qa.override_reason
+   FROM quote_add_ons qa
+   JOIN add_ons a
+     ON a.id = qa.add_on_id
+   WHERE qa.quote_id = $1
+   ORDER BY a.category, a.name`,
+  [quoteId]
+);
 
-    const result = await pool.query(
-      `UPDATE quotes
-       SET customer_name = $1,
-           customer_email = $2,
-           customer_phone = $3,
-           experience_id = $4,
-           package_id = $5,
-           yacht_id = $6,
-           guest_count = $7,
-           adults = $8,
-           children_5_plus = $9,
-           children_under_5 = $10,
-           payment_method_id = $11,
-           charter_at = $12,
-           valid_until = $13,
-           status = $14,
-           notes = $15,
-           sent_at = CASE
-             WHEN $16 THEN COALESCE(sent_at, NOW())
-             ELSE sent_at
-           END,
-           next_follow_up_at = CASE
-             WHEN $17 THEN NULL
-             WHEN $16 THEN NOW() + INTERVAL '24 hours'
-             ELSE next_follow_up_at
-           END,
-           follow_up_stage = CASE
-             WHEN $17 THEN follow_up_stage
-             WHEN $16 THEN 0
-             ELSE follow_up_stage
-           END,
-           follow_up_enabled = CASE
-             WHEN $17 THEN FALSE
-             WHEN $16 THEN TRUE
-             ELSE follow_up_enabled
-           END,
-           updated_at = NOW()
-       WHERE id = $18
-       RETURNING *`,
-      [
-        text(q.customer_name) || current.customer_name,
-        text(q.customer_email).toLowerCase(),
-        text(q.customer_phone),
-        numberOrNull(q.experience_id) || current.experience_id,
-        numberOrNull(q.package_id),
-        numberOrNull(q.yacht_id) || current.yacht_id,
-        numberOrNull(q.guest_count) || current.guest_count,
-        numberOrNull(q.adults) ?? current.adults,
-        numberOrNull(q.children_5_plus) ?? current.children_5_plus,
-        numberOrNull(q.children_under_5) ?? current.children_under_5,
-        numberOrNull(q.payment_method_id),
-        q.charter_at ? new Date(q.charter_at) : current.charter_at,
-        q.valid_until || current.valid_until,
-        nextStatus,
-        text(q.notes),
-        becomingSent,
-        stopFollowUps,
-        quoteId
-      ]
-    );
+const savedAddOns = quoteAddOnsResult.rows;
+
+const savedAddOnTotal = savedAddOns.reduce(
+  (sum, item) => sum + Number(item.line_total || 0),
+  0
+);
+
+  const pricingSnapshot = {
+  basePrice: numeric(q.base_price),
+  extraGuestAmount: numeric(q.additional_guest_total),
+  additionalHourTotal: numeric(q.additional_hour_total),
+  transportationTotal: numeric(q.transportation_total),
+  marinaFee: numeric(q.marina_fee),
+
+  addOnTotal: savedAddOnTotal,
+  addOns: savedAddOns.map((item) => ({
+    addOnId: Number(item.add_on_id),
+    name: item.name,
+    category: item.category,
+    quantity: Number(item.quantity || 0),
+    unitPrice: Number(item.unit_price || 0),
+    lineTotal: Number(item.line_total || 0),
+    calculatedUnitPrice: Number(
+      item.calculated_unit_price || 0
+    ),
+    priceOverridden: Boolean(item.price_overridden),
+    overrideReason: item.override_reason || "",
+  })),
+
+  discountTotal: numeric(q.discount_total),
+  subtotal: numeric(q.subtotal),
+  depositDue: numeric(q.deposit_due),
+  balanceDue: numeric(q.balance_due),
+};
+
+const result = await pool.query(
+  `UPDATE quotes
+   SET customer_name = $1,
+       customer_email = $2,
+       customer_phone = $3,
+       experience_id = $4,
+       package_id = $5,
+       yacht_id = $6,
+       guest_count = $7,
+       adults = $8,
+       children_5_plus = $9,
+       children_under_5 = $10,
+       payment_method_id = $11,
+       charter_at = $12,
+       valid_until = $13,
+       status = $14,
+       notes = $15,
+
+       subtotal = $16,
+       deposit_due = $17,
+       balance_due = $18,
+       discount_total = $19,
+       pricing_snapshot = $20::jsonb,
+
+       sent_at = CASE
+         WHEN $21 THEN COALESCE(sent_at, NOW())
+         ELSE sent_at
+       END,
+
+       next_follow_up_at = CASE
+         WHEN $22 THEN NULL
+         WHEN $21 THEN NOW() + INTERVAL '24 hours'
+         ELSE next_follow_up_at
+       END,
+
+       follow_up_stage = CASE
+         WHEN $22 THEN follow_up_stage
+         WHEN $21 THEN 0
+         ELSE follow_up_stage
+       END,
+
+       follow_up_enabled = CASE
+         WHEN $22 THEN FALSE
+         WHEN $21 THEN TRUE
+         ELSE follow_up_enabled
+       END,
+
+       updated_at = NOW()
+
+   WHERE id = $23
+   RETURNING *`,
+  [
+    text(q.customer_name) || current.customer_name,
+    text(q.customer_email).toLowerCase(),
+    text(q.customer_phone),
+
+    numberOrNull(q.experience_id) || current.experience_id,
+    numberOrNull(q.package_id),
+    numberOrNull(q.yacht_id) || current.yacht_id,
+
+    numberOrNull(q.guest_count) || current.guest_count,
+    numberOrNull(q.adults) ?? current.adults,
+    numberOrNull(q.children_5_plus) ?? current.children_5_plus,
+    numberOrNull(q.children_under_5) ?? current.children_under_5,
+
+    numberOrNull(q.payment_method_id),
+
+    q.charter_at
+      ? new Date(q.charter_at)
+      : current.charter_at,
+
+    q.valid_until || current.valid_until,
+    nextStatus,
+    text(q.notes),
+
+    numberOrNull(q.subtotal) ?? current.subtotal,
+    numberOrNull(q.deposit_due) ?? current.deposit_due,
+    numberOrNull(q.balance_due) ?? current.balance_due,
+    numberOrNull(q.discount_total) ?? current.discount_total,
+
+    JSON.stringify(pricingSnapshot),
+
+    becomingSent,
+    stopFollowUps,
+    quoteId,
+  ]
+);
 
     res.json(result.rows[0]);
   } catch (error) {
     next(error);
+  }
+});
+app.get('/api/quotes/:id/add-ons', auth, async (req, res, next) => {
+  try {
+    const quoteId = Number(req.params.id);
+
+    const result = await pool.query(
+      `SELECT
+         qa.add_on_id,
+         a.name,
+         a.category,
+         a.pricing_type,
+         a.price AS catalog_price,
+         qa.quantity,
+         qa.calculated_unit_price,
+         qa.unit_price,
+         qa.line_total,
+         qa.price_overridden,
+         qa.override_reason
+       FROM quote_add_ons qa
+       JOIN add_ons a
+         ON a.id = qa.add_on_id
+       WHERE qa.quote_id = $1
+       ORDER BY a.category, a.name`,
+      [quoteId],
+    );
+
+    res.json(result.rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/quotes/:id/add-ons', auth, async (req, res, next) => {
+  const client = await pool.connect();
+
+  try {
+    const quoteId = Number(req.params.id);
+    const items = Array.isArray(req.body.items)
+      ? req.body.items
+      : [];
+
+    const quoteResult = await client.query(
+      'SELECT id FROM quotes WHERE id = $1',
+      [quoteId],
+    );
+
+    if (!quoteResult.rows[0]) {
+      return res.status(404).json({
+        error: 'Quote not found.',
+      });
+    }
+
+    await client.query('BEGIN');
+
+    await client.query(
+      'DELETE FROM quote_add_ons WHERE quote_id = $1',
+      [quoteId],
+    );
+
+    for (const item of items) {
+      const addOnId = Number(item.add_on_id);
+      const quantity = Number(item.quantity || 0);
+
+      if (!Number.isInteger(addOnId) || addOnId < 1) {
+        continue;
+      }
+
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        continue;
+      }
+
+      const catalogResult = await client.query(
+        `SELECT id, price
+         FROM add_ons
+         WHERE id = $1
+           AND active = TRUE`,
+        [addOnId],
+      );
+
+      const catalog = catalogResult.rows[0];
+
+      if (!catalog) {
+        continue;
+      }
+
+      const calculatedUnitPrice =
+        Number(catalog.price || 0);
+
+      const requestedUnitPrice =
+        item.unit_price === '' ||
+        item.unit_price == null
+          ? calculatedUnitPrice
+          : Number(item.unit_price);
+
+      const finalUnitPrice =
+        Number.isFinite(requestedUnitPrice)
+          ? requestedUnitPrice
+          : calculatedUnitPrice;
+
+      const overridden =
+        Math.abs(
+          finalUnitPrice - calculatedUnitPrice
+        ) > 0.009;
+
+      const lineTotal =
+        Math.round(
+          quantity * finalUnitPrice * 100,
+        ) / 100;
+
+      await client.query(
+        `INSERT INTO quote_add_ons (
+           quote_id,
+           add_on_id,
+           quantity,
+           calculated_unit_price,
+           unit_price,
+           line_total,
+           price_overridden,
+           override_reason
+         )
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          quoteId,
+          addOnId,
+          quantity,
+          calculatedUnitPrice,
+          finalUnitPrice,
+          lineTotal,
+          overridden,
+          text(item.override_reason),
+        ],
+      );
+    }
+
+    await client.query('COMMIT');
+
+    const saved = await client.query(
+      `SELECT
+         qa.add_on_id,
+         a.name,
+         a.category,
+         a.pricing_type,
+         a.price AS catalog_price,
+         qa.quantity,
+         qa.calculated_unit_price,
+         qa.unit_price,
+         qa.line_total,
+         qa.price_overridden,
+         qa.override_reason
+       FROM quote_add_ons qa
+       JOIN add_ons a
+         ON a.id = qa.add_on_id
+       WHERE qa.quote_id = $1
+       ORDER BY a.category, a.name`,
+      [quoteId],
+    );
+
+    res.json(saved.rows);
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
   }
 });
 app.post('/api/quotes/:id/convert', auth, async (req, res, next) => {
