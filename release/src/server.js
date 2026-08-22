@@ -785,6 +785,67 @@ app.put('/api/add-ons/:id', auth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get('/api/yacht-package-pricing', auth, async (_req, res, next) => {
+  try {
+    const result = await pool.query(`
+      SELECT ypp.*,
+             p.name AS package_name,
+             p.experience_id,
+             e.name AS experience_name,
+             y.name AS yacht_name,
+             y.capacity AS yacht_capacity
+      FROM yacht_package_pricing ypp
+      JOIN packages p ON p.id = ypp.package_id
+      JOIN experiences e ON e.id = p.experience_id
+      JOIN yachts y ON y.id = ypp.yacht_id
+      ORDER BY e.category, e.name, p.name, y.name
+    `);
+    res.json(result.rows);
+  } catch (error) { next(error); }
+});
+
+app.post('/api/yacht-package-pricing', auth, async (req, res, next) => {
+  try {
+    const x = req.body;
+    if (!positiveInt(x.package_id) || !positiveInt(x.yacht_id)) {
+      return res.status(400).json({ error: 'Package and yacht are required.' });
+    }
+    const result = await pool.query(`
+      INSERT INTO yacht_package_pricing(
+        package_id,yacht_id,base_price,included_guests,additional_guest_price,
+        additional_hour_price,deposit_type,deposit_value,active
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      RETURNING *
+    `, [
+      Number(x.package_id), Number(x.yacht_id), Number(x.base_price || 0),
+      Number(x.included_guests || 1), Number(x.additional_guest_price || 0),
+      Number(x.additional_hour_price || 0), text(x.deposit_type) || 'percentage',
+      Number(x.deposit_value || 0), bool(x.active)
+    ]);
+    res.status(201).json(result.rows[0]);
+  } catch (error) { next(error); }
+});
+
+app.put('/api/yacht-package-pricing/:id', auth, async (req, res, next) => {
+  try {
+    const x = req.body;
+    const result = await pool.query(`
+      UPDATE yacht_package_pricing
+      SET package_id=$1,yacht_id=$2,base_price=$3,included_guests=$4,
+          additional_guest_price=$5,additional_hour_price=$6,deposit_type=$7,
+          deposit_value=$8,active=$9,updated_at=NOW()
+      WHERE id=$10 RETURNING *
+    `, [
+      Number(x.package_id), Number(x.yacht_id), Number(x.base_price || 0),
+      Number(x.included_guests || 1), Number(x.additional_guest_price || 0),
+      Number(x.additional_hour_price || 0), text(x.deposit_type) || 'percentage',
+      Number(x.deposit_value || 0), bool(x.active), Number(req.params.id)
+    ]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Yacht package price not found.' });
+    res.json(result.rows[0]);
+  } catch (error) { next(error); }
+});
+
 app.get('/api/packages', auth, async (_req, res, next) => {
   try { res.json((await pool.query(`SELECT p.*,e.name experience_name,e.category experience_category FROM packages p JOIN experiences e ON e.id=p.experience_id ORDER BY e.category,e.name,p.name`)).rows); }
   catch (error) { next(error); }
@@ -815,7 +876,7 @@ app.post('/api/pricing/preview', auth, async (req, res, next) => {
   try {
     const b = req.body;
     const [pkgResult, rulesResult, holidaysResult, paymentResult] = await Promise.all([
-      b.package_id ? pool.query('SELECT * FROM packages WHERE id=$1 AND active=TRUE', [Number(b.package_id)]) : Promise.resolve({ rows: [] }),
+      b.package_id ? pool.query(`SELECT p.*, COALESCE(ypp.base_price,p.base_price) AS base_price, COALESCE(ypp.included_guests,p.included_guests) AS included_guests, COALESCE(ypp.additional_guest_price,p.additional_guest_price) AS additional_guest_price, COALESCE(ypp.deposit_type,p.deposit_type) AS deposit_type, COALESCE(ypp.deposit_value,p.deposit_value) AS deposit_value, COALESCE(ypp.additional_hour_price,0) AS additional_hour_price FROM packages p LEFT JOIN yacht_package_pricing ypp ON ypp.package_id=p.id AND ypp.yacht_id=$2 AND ypp.active=TRUE WHERE p.id=$1 AND p.active=TRUE`, [Number(b.package_id), Number(b.yacht_id || 0)]) : Promise.resolve({ rows: [] }),
       pool.query("SELECT * FROM business_rules WHERE active=TRUE AND rule_key='marina_fee_per_guest'"),
       pool.query('SELECT * FROM holiday_rules WHERE active=TRUE'),
       b.payment_method_id ? pool.query('SELECT * FROM payment_methods WHERE id=$1 AND active=TRUE', [Number(b.payment_method_id)]) : Promise.resolve({ rows: [] })
